@@ -1,0 +1,19 @@
+{
+  "name": "@deskmate-plugins/lyrics",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Deskmate 歌词插件的数据层：从网易云、QQ 音乐、LRCLIB 查歌词，移植自 Yudaotor/lyrimuse",
+  "type": "module",
+  "license": "GPL-3.0-only",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "node --test \"src/**/*.test.ts\"",
+    "typecheck": "tsc --noEmit",
+    "smoke": "node scripts/smoke.ts"
+  },
+  "devDependencies": {
+    "typescript": "^7.0.2"
+  }
+}
