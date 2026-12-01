@@ -16,9 +16,12 @@ bgArt.alt = "";
 bgArt.decoding = "async";
 bg.append(bgArt);
 
-const art = el("img", "art");
+// 封面：外面一层带音符的占位，没封面时露出来，不空一块（Fable 5.2 最后复查）
+const art = el("img", "art-img");
 art.alt = "";
 art.decoding = "async";
+const artBox = el("div", "art");
+artBox.append(icon("note"), art);
 const title = el("b", "title");
 const sub = el("span", "sub");
 const fill = el("div", "fill");
@@ -38,7 +41,7 @@ controls.append(
 const meta = el("div", "meta");
 meta.append(title, sub);
 const side = el("section", "side");
-side.append(art, meta, bar, times, controls);
+side.append(artBox, meta, bar, times, controls);
 
 const scroll = el("div", "scroll");
 const hint = el("div", "hint");
@@ -241,6 +244,8 @@ const kick = frameLoop(() => {
   // 当前句有逐字才逐帧，没有就只在下一句开始、下一整秒时醒一次
   if (browseY !== 0) return true;
   if (!np.playing) return false;
+  // 播到头了（位置被总长封顶）而播放器还报着在放：不再醒，等它换歌或停（Fable 5.2 最后复查）
+  if (d && raw >= d) return false;
   if (painter && current >= 0 && s.lyrics?.lines[current]?.words?.length) return true;
   const lines = synced ? (s.lyrics?.lines ?? []) : [];
   return nextWake(s.position(), lines[current + 1]?.startMs, np.rate);

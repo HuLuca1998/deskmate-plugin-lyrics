@@ -66,6 +66,7 @@ const PATHS = {
     refresh: "M20 11a8 8 0 1 0-2.34 5.66M20 4v7h-7",
     desktop: "M4 5h16v11H4zM9 20h6M12 16v4",
     minus: "M6 12h12",
+    note: "M9 18V5l11-2v13M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0Zm11-2a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z",
     plus: "M6 12h12M12 6v12",
 };
 const FILLED = new Set(["play", "pause", "next", "prev"]);

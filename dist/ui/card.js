@@ -89,8 +89,8 @@ function showLine(i) {
             { opacity: 0, transform: "translateY(6px)" },
             { opacity: 1, transform: "none" },
         ];
-        box.animate(enter, { duration: 200, easing: "cubic-bezier(0.22, 1, 0.36, 1)" });
-        next.animate(enter, { duration: 200, delay: 40, easing: "cubic-bezier(0.22, 1, 0.36, 1)", fill: "backwards" });
+        box.animate(enter, { duration: 200, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" });
+        next.animate(enter, { duration: 200, delay: 40, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)", fill: "backwards" });
     }
 }
 let lastSecond = -1;
@@ -113,6 +113,9 @@ const kick = frameLoop(() => {
     // 暂停、没在放：画完这一帧就停，等有变化再起；当前句有逐字才逐帧，
     // 没有（逐行歌词、没找到歌词）就只在下一句开始、下一整秒时醒一次
     if (!np?.playing)
+        return false;
+    // 播到头了（位置被总长封顶）而播放器还报着在放：不再醒，等它换歌或停（Fable 5.2 最后复查）
+    if (np.durationMs && raw >= np.durationMs)
         return false;
     if (painter && all[i]?.words?.length)
         return true;

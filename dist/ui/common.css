@@ -4,7 +4,7 @@
   --m-fast: var(--dur-1, 120ms);
   --m-swap: var(--dur-2, 200ms);
   --m-move: var(--dur-4, 340ms);
-  --m-ease: var(--ease-out-soft, cubic-bezier(0.22, 1, 0.36, 1));
+  --m-ease: var(--ease-out-soft, cubic-bezier(0.2, 0.8, 0.2, 1));
 }
 * { box-sizing: border-box; margin: 0; }
 html, body { height: 100%; }
