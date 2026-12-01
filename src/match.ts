@@ -21,6 +21,8 @@ export interface SongCandidate {
   artists: string[];
   album: string;
   durationMs?: number;
+  // 源内部的另一种 ID：QQ 搜索结果里的数字 songID（取逐字歌词要用它，songId 放的是 songmid）。
+  internalId?: string;
 }
 
 // 从源取回的原始歌词，还没拼成统一模型。
