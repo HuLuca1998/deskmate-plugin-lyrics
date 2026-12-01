@@ -6,6 +6,7 @@
 // sourceDurationFits、usableWordTiming、identityTermPoints、contentLineCount；lyricmarker.go 的 isLyricMarkerLine（简化）；
 // netease.go 的 isInstrumentalPlaceholderLyric。跨源共识、印证豁免、语种版本、同源加权等没搬，见 README。
 
+import type { SourceContext } from "./http.ts";
 import type { LyricLine, SourceName, Track } from "./model.ts";
 import { isBodyNoticeLine, isTimedLrc, lrcFracMs, lrcTimestampRe } from "./parse/lrc.ts";
 import {
@@ -28,6 +29,13 @@ export interface LyricsPayload {
   words?: LyricLine[]; // 逐字（yrc / qrc 解析结果）
   translation?: string; // 译文 LRC
   plain?: string; // 只有不带时间戳的歌词时
+}
+
+// 一个歌词源：先搜曲目，再按选中的曲目取歌词。两步都只在「没问成」时返回空，「查无」也是空——调用方不区分，换下一条候选。
+export interface LyricSource {
+  name: SourceName;
+  search(track: Track, ctx: SourceContext): Promise<SongCandidate[]>;
+  fetchLyrics(cand: SongCandidate, track: Track, ctx: SourceContext): Promise<LyricsPayload | undefined>;
 }
 
 // ---- 署名行、标记行 ----
