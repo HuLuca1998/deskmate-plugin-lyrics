@@ -1,4 +1,11 @@
-/* 两张页面共用：字体、按钮、逐字填色。颜色用 --on（唱到的字）和 --off（没唱到的字），各页面自己定 */
+/* 两张页面共用：字体、按钮、逐字填色。颜色用 --on（唱到的字）和 --off（没唱到的字），各页面自己定。
+   时长和曲线用 Deskmate 的动效档（主题消息带过来；没带到时用后面的默认值，和 Deskmate client/src/index.css 一致） */
+:root {
+  --m-fast: var(--dur-1, 120ms);
+  --m-swap: var(--dur-2, 200ms);
+  --m-move: var(--dur-4, 340ms);
+  --m-ease: var(--ease-out-soft, cubic-bezier(0.22, 1, 0.36, 1));
+}
 * { box-sizing: border-box; margin: 0; }
 html, body { height: 100%; }
 body {
@@ -19,7 +26,7 @@ body {
   color: inherit;
   cursor: pointer;
   opacity: 0.85;
-  transition: opacity 120ms, background-color 120ms;
+  transition: opacity var(--m-fast), background-color var(--m-fast);
 }
 .btn:hover { opacity: 1; background: rgb(255 255 255 / 0.14); }
 .btn:focus-visible { outline: 2px solid rgb(255 255 255 / 0.7); outline-offset: 1px; }

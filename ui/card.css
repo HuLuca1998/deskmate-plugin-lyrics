@@ -9,7 +9,8 @@ html, body { background: transparent; }
   inset: 0;
   display: flex;
   flex-direction: column;
-  border-radius: 18px;
+  /* 和 Deskmate 画的悬停外框同一个圆角（主题消息带来 --tile-radius） */
+  border-radius: var(--tile-radius, 18px);
   padding: 18px 20px 12px;
   background:
     radial-gradient(120% 90% at 12% 8%, rgb(255 255 255 / 0.16), transparent 55%),
@@ -28,13 +29,16 @@ html, body { background: transparent; }
 .time { font-variant-numeric: tabular-nums; }
 .lines { flex: 1; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 4px; text-align: center; min-height: 0; padding-bottom: 6px; }
 .main-line { font-size: 28px; font-weight: 800; line-height: 1.22; letter-spacing: 0.01em; text-shadow: 0 1px 12px rgb(0 0 0 / 0.18); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+/* 提示（没找到歌词、没在放）：小一号，不和歌词抢 */
+.main-line.msg { font-size: 15px; font-weight: 600; color: rgb(255 255 255 / 0.72); text-shadow: none; }
 .next { font-size: 16px; font-weight: 600; color: rgb(255 255 255 / 0.72); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
 /* 控件是浮在底部的一层，藏着时不占高度，两行歌词才在卡片正中（Fable 5.2 审查第 13 条） */
-.controls { position: absolute; left: 0; right: 0; bottom: 10px; display: flex; justify-content: center; gap: 8px; opacity: 0; transform: translateY(4px); transition: opacity 180ms, transform 180ms; pointer-events: none; }
+.controls { position: absolute; left: 0; right: 0; bottom: 10px; display: flex; justify-content: center; gap: 8px; opacity: 0; transform: translateY(4px); transition: opacity var(--m-swap) var(--m-ease), transform var(--m-swap) var(--m-ease); pointer-events: none; }
 body:hover .controls, .controls:focus-within { opacity: 1; transform: none; pointer-events: auto; }
 /* 控件浮出来时两行歌词往上让一点，不被挡住 */
-.lines { transition: transform 180ms; }
+.lines { transition: transform var(--m-swap) var(--m-ease); }
 body:hover .lines { transform: translateY(-14px); }
-.pill { display: flex; align-items: center; gap: 2px; padding: 2px 6px; border-radius: 999px; background: rgb(0 0 0 / 0.24); backdrop-filter: blur(8px); }
+/* 卡片底是不透明的渐变，毛玻璃没有意义，只用一层半透明黑（Fable 5.2 第二轮审查第 11 条） */
+.pill { display: flex; align-items: center; gap: 2px; padding: 2px 6px; border-radius: 999px; background: rgb(0 0 0 / 0.32); }
 .label { font-size: 12px; color: rgb(255 255 255 / 0.8); padding: 0 4px; }
 .offset { font-size: 12px; min-width: 40px; text-align: center; font-variant-numeric: tabular-nums; }

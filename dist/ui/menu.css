@@ -7,10 +7,10 @@ body {
   background: #15161a;
 }
 .bg { position: fixed; inset: 0; overflow: hidden; background: linear-gradient(140deg, var(--c1), var(--c2)); }
-.bg-art { position: absolute; inset: -20%; width: 140%; height: 140%; object-fit: cover; filter: blur(70px) saturate(1.3); opacity: 0; transition: opacity 600ms; }
+.bg-art { position: absolute; inset: -20%; width: 140%; height: 140%; object-fit: cover; filter: blur(70px) saturate(1.3); opacity: 0; transition: opacity var(--m-move) var(--m-ease); }
 .has-art .bg-art { opacity: 0.85; }
 /* 换封面：淡出、换、淡入（menu.ts 的 swapArt） */
-.art { transition: opacity 160ms; }
+.art { transition: opacity var(--m-swap) var(--m-ease); }
 .art.swap, .has-art .bg-art.swap { opacity: 0; }
 .bg::after { content: ""; position: absolute; inset: 0; background: rgb(10 10 14 / 0.42); }
 
@@ -38,7 +38,7 @@ body {
 .controls .btn.big svg { width: 28px; height: 28px; }
 
 .lyrics { position: relative; height: 100%; overflow: hidden; mask-image: linear-gradient(transparent, #000 14%, #000 80%, transparent); }
-.scroll { display: flex; flex-direction: column; gap: 18px; padding: 40% 0; transition: transform 560ms cubic-bezier(0.22, 1, 0.36, 1); will-change: transform; }
+.scroll { display: flex; flex-direction: column; gap: 18px; padding: 40% 0; transition: transform var(--m-move) var(--m-ease); will-change: transform; }
 /* 当前句原大、全亮；别的句缩小、变暗，离得远的再糊一点。缩放和亮度只动 transform、opacity；
    糊只在换句时按距离换一次 class，不做过渡（filter 过渡每帧都要重画整句） */
 .line {
@@ -53,7 +53,7 @@ body {
   transform-origin: left center;
   /* 糊跟着亮度一起过渡：原来瞬间切换，换句时会「跳」一下（Fable 5.2 审查第 13 条）。
      同时在变的只有前后几句（menu.ts 的 mark），代价可控 */
-  transition: opacity 360ms, filter 360ms, transform 560ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: opacity var(--m-swap) var(--m-ease), filter var(--m-swap) var(--m-ease), transform var(--m-move) var(--m-ease);
 }
 .line .main { --off: rgb(255 255 255 / 0.5); }
 .line:not(.now) .w { --p: 0; color: #fff; background: none; }
@@ -82,3 +82,15 @@ body {
   .meta { margin: 0; }
   .bar, .times, .controls { display: none; }
 }
+
+/* 浅色主题（Deskmate 交来的 data-scheme）：底上压一层白，字换成深色（Fable 5.2 第二轮审查第 11 条：原来浅色下也是整块深色） */
+:root[data-scheme="light"] body { --on: #111; --off: rgb(0 0 0 / 0.35); background: #f4f4f6; color: #111; }
+:root[data-scheme="light"] .bg::after { background: rgb(255 255 255 / 0.62); }
+:root[data-scheme="light"] .line:not(.now) .w { color: #111; }
+:root[data-scheme="light"] .line .main { --off: rgb(0 0 0 / 0.38); }
+:root[data-scheme="light"] .sub, :root[data-scheme="light"] .times, :root[data-scheme="light"] .hint { color: rgb(0 0 0 / 0.62); }
+:root[data-scheme="light"] .bar { background: rgb(0 0 0 / 0.14); }
+:root[data-scheme="light"] .fill { background: rgb(0 0 0 / 0.72); }
+:root[data-scheme="light"] .btn:hover { background: rgb(0 0 0 / 0.08); }
+:root[data-scheme="light"] .btn:focus-visible { outline-color: rgb(0 0 0 / 0.6); }
+:root[data-scheme="light"] .tools { background: rgb(255 255 255 / 0.6); }

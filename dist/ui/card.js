@@ -1,6 +1,6 @@
 import { clock, creditCount, lineIndexAt, secondLine } from "../plugin/timeline.js";
 import { el, icon, iconButton, LinePainter, lineEl, texts } from "./dom.js";
-import { frameLoop } from "./loop.js";
+import { frameLoop, nextWake } from "./loop.js";
 import { css, paletteOf } from "./palette.js";
 import { Session } from "./session.js";
 // 桌面卡片（参考图二）：封面颜色的渐变卡片，上面小封面和歌名，中间两行大字歌词，
@@ -79,7 +79,8 @@ function showLine(i) {
     else {
         painter = undefined;
         const msg = s.state === "ready" ? (s.np?.title ?? "") : t()[s.state === "missing" ? "missing" : s.state];
-        box = el("div", "main-line", msg);
+        // 提示（没找到歌词、没在放）用小一号的字，不和歌词抢（Fable 5.2 第二轮审查第 11 条）
+        box = el("div", s.state === "ready" ? "main-line" : "main-line msg", msg);
     }
     now.replaceChildren(box);
     next.textContent = all.length ? (secondLine(all, Math.max(i, credits - 1), s.settings.second) ?? "") : "";
@@ -109,8 +110,13 @@ const kick = frameLoop(() => {
         showLine(i);
     }
     painter?.paint(pos);
-    // 暂停、没在放：画完这一帧就停，等有变化再起
-    return Boolean(np?.playing);
+    // 暂停、没在放：画完这一帧就停，等有变化再起；当前句有逐字才逐帧，
+    // 没有（逐行歌词、没找到歌词）就只在下一句开始、下一整秒时醒一次
+    if (!np?.playing)
+        return false;
+    if (painter && all[i]?.words?.length)
+        return true;
+    return nextWake(pos, all[i + 1]?.startMs, np.rate);
 });
 s.onChange(render);
 s.ctx.onTheme(render);

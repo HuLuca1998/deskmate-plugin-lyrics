@@ -1,6 +1,6 @@
 import { clock, creditCount, lineIndexAt } from "../plugin/timeline.js";
 import { el, icon, iconButton, LinePainter, lineEl, texts } from "./dom.js";
-import { frameLoop } from "./loop.js";
+import { frameLoop, nextWake } from "./loop.js";
 import { css, FALLBACK, paletteOf } from "./palette.js";
 import { Session } from "./session.js";
 // 菜单页（参考图一）：左边封面、歌名、进度、播放控制，右边滚动歌词，当前句逐字填色，背景是封面糊开的颜色。
@@ -82,8 +82,36 @@ async function swapArt(src) {
     document.body.style.setProperty("--c1", css(a));
     document.body.style.setProperty("--c2", css(b));
 }
+// 进度条：交给 Web Animations 线性推到头，主线程不用每帧去管（Fable 5.2 第二轮审查第 3 条）；
+// 暂停、拖进度、换歌时重建
+let progressKey = "";
+function syncProgress() {
+    const np = s.np;
+    const d = np?.durationMs ?? 0;
+    const key = np ? `${np.trackKey}|${np.positionMs}|${np.atMs}|${np.rate}|${d}` : "";
+    if (key === progressKey)
+        return;
+    progressKey = key;
+    for (const a of fill.getAnimations())
+        a.cancel();
+    if (!np || !d) {
+        fill.style.transform = "scaleX(0)";
+        return;
+    }
+    const raw = s.ctx.media.positionAt(np);
+    const p = Math.min(1, raw / d);
+    fill.style.transform = `scaleX(${p})`;
+    if (np.rate > 0 && p < 1) {
+        fill.animate([{ transform: `scaleX(${p})` }, { transform: "scaleX(1)" }], {
+            duration: (d - raw) / np.rate,
+            easing: "linear",
+            fill: "forwards",
+        });
+    }
+}
 function render() {
     const np = s.np;
+    syncProgress();
     document.body.dataset.state = s.state;
     title.textContent = np?.title ?? "";
     sub.textContent = np ? [np.artist, np.album].filter(Boolean).join(" — ") : "";
@@ -166,7 +194,6 @@ const kick = frameLoop(() => {
         return false;
     const raw = s.ctx.media.positionAt(np);
     const d = np.durationMs ?? 0;
-    fill.style.transform = `scaleX(${d ? Math.min(1, raw / d) : 0})`;
     const sec = Math.floor(raw / 1000);
     if (sec !== lastSecond) {
         lastSecond = sec;
@@ -191,8 +218,16 @@ const kick = frameLoop(() => {
         }
         painter?.paint(pos);
     }
-    // 暂停了：画完这一帧就停；翻看时还要等它回到当前句
-    return np.playing || browseY !== 0;
+    // 翻看时逐帧（要等它回到当前句）；暂停了画完这一帧就停；
+    // 当前句有逐字才逐帧，没有就只在下一句开始、下一整秒时醒一次
+    if (browseY !== 0)
+        return true;
+    if (!np.playing)
+        return false;
+    if (painter && current >= 0 && s.lyrics?.lines[current]?.words?.length)
+        return true;
+    const lines = synced ? (s.lyrics?.lines ?? []) : [];
+    return nextWake(s.position(), lines[current + 1]?.startMs, np.rate);
 });
 s.onChange(render);
 s.ctx.onTheme(render);
