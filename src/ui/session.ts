@@ -1,6 +1,6 @@
 import type { Lyrics } from "../model.ts";
 import { connect, type NowPlaying, type PluginContext } from "../plugin/deskmate.ts";
-import { loadLyrics, saveTrackOffset, trackOffset } from "../plugin/library.ts";
+import { loadLyrics, saveTrackOffset, trackOffset, waitLyrics } from "../plugin/library.ts";
 import { type LyricsSettings, readSettings } from "../plugin/settings.ts";
 
 // 菜单页和桌面卡片共用的一份状态：正在播放、这首的歌词、偏移。任何一样变了调 onChange，
@@ -77,7 +77,10 @@ export class Session {
     if (!np) return;
     try {
       this.extraMs = await trackOffset(this.ctx, np.trackKey);
-      const lyrics = await loadLyrics(this.ctx, np, this.settings.sources, { signal: ac.signal, fresh });
+      // 平时等后台查完；主人点了「重新找歌词」才自己查
+      const lyrics = fresh
+        ? await loadLyrics(this.ctx, np, this.settings.sources, { signal: ac.signal, fresh })
+        : await waitLyrics(this.ctx, np.trackKey, { signal: ac.signal });
       if (this.search !== ac) return;
       this.lyrics = lyrics;
       this.state = lyrics?.lines.length ? "ready" : "missing";

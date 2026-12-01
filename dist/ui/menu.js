@@ -1,17 +1,20 @@
 import { clock, creditCount, lineIndexAt } from "../plugin/timeline.js";
-import { clearLine, el, icon, iconButton, lineEl, paintLine, texts } from "./dom.js";
+import { el, icon, iconButton, LinePainter, lineEl, texts } from "./dom.js";
+import { frameLoop } from "./loop.js";
 import { css, FALLBACK, paletteOf } from "./palette.js";
 import { Session } from "./session.js";
 // 菜单页（参考图一）：左边封面、歌名、进度、播放控制，右边滚动歌词，当前句逐字填色，背景是封面糊开的颜色。
-// 面板窄了（< 560px）只留歌词和一行小抬头。
+// 面板窄了（< 560px）只留歌词和一行小抬头。没有时间轴的歌词是一张普通的能滚动的列表。
 const s = await Session.start();
 const t = () => texts(s.ctx.theme()?.locale ?? navigator.language);
 const bg = el("div", "bg");
 const bgArt = el("img", "bg-art");
 bgArt.alt = "";
+bgArt.decoding = "async";
 bg.append(bgArt);
 const art = el("img", "art");
 art.alt = "";
+art.decoding = "async";
 const title = el("b", "title");
 const sub = el("span", "sub");
 const fill = el("div", "fill");
@@ -47,9 +50,34 @@ bar.addEventListener("click", (e) => {
 });
 let shownLyrics = null;
 let lineEls = [];
+let painter;
 let current = -2;
 let lastArt;
-async function paintBackground(src) {
+let synced = false;
+// 刚换了歌词（或刚打开、改了大小）时直接跳到位：不然会从第一句一路滑过去
+let jump = true;
+// 滚轮翻看：翻过的距离和停手后多久回到当前句
+let browseY = 0;
+let browseUntil = 0;
+let baseY = 0;
+const BROWSE_MS = 4_000;
+// 换封面：先在后台解码好再换上，换的时候淡一下，免得闪（Fable 5.2 审查第 13 条）
+async function swapArt(src) {
+    if (src) {
+        const img = new Image();
+        img.src = src;
+        await img.decode().catch(() => { });
+        if (s.np?.artwork !== src)
+            return;
+    }
+    art.classList.add("swap");
+    bgArt.classList.add("swap");
+    await new Promise((r) => setTimeout(r, 160));
+    art.src = src ?? "";
+    bgArt.src = src ?? "";
+    document.body.classList.toggle("has-art", Boolean(src));
+    art.classList.remove("swap");
+    bgArt.classList.remove("swap");
     const [a, b] = src ? await paletteOf(src) : FALLBACK;
     document.body.style.setProperty("--c1", css(a));
     document.body.style.setProperty("--c2", css(b));
@@ -61,10 +89,7 @@ function render() {
     sub.textContent = np ? [np.artist, np.album].filter(Boolean).join(" — ") : "";
     if (np?.artwork !== lastArt) {
         lastArt = np?.artwork;
-        art.src = lastArt ?? "";
-        bgArt.src = lastArt ?? "";
-        document.body.classList.toggle("has-art", Boolean(lastArt));
-        void paintBackground(lastArt);
+        void swapArt(lastArt);
     }
     playBtn.replaceChildren(icon(np?.playing ? "pause" : "play"));
     playBtn.title = np?.playing ? t().pause : t().play;
@@ -73,70 +98,102 @@ function render() {
     if (s.lyrics !== shownLyrics) {
         shownLyrics = s.lyrics;
         current = -2;
-        const credits = creditCount(s.lyrics?.lines ?? []);
-        lineEls = (s.lyrics?.lines ?? []).map((line, k) => lineEl(line, k < credits ? "line credit" : "line"));
+        painter = undefined;
+        synced = Boolean(s.lyrics?.synced);
+        lyricsBox.classList.toggle("plain", !synced);
+        const lines = s.lyrics?.lines ?? [];
+        const credits = synced ? creditCount(lines) : 0;
+        lineEls = lines.map((line, k) => lineEl(line, k < credits ? "line credit" : "line"));
         scroll.replaceChildren(...lineEls);
+        scroll.style.transform = "";
+        lyricsBox.scrollTop = 0;
+        browseY = 0;
         jump = true;
     }
+    kick();
 }
-// 刚换了歌词（或刚打开）时直接跳到位：不然会从第一句一路滑过去
-let jump = true;
+function place(y, instant) {
+    if (instant) {
+        scroll.style.transition = "none";
+        scroll.style.transform = `translateY(${-y}px)`;
+        void scroll.offsetHeight;
+        scroll.style.transition = "";
+    }
+    else {
+        scroll.style.transform = `translateY(${-y}px)`;
+    }
+}
 // 把第 i 句挪到偏上的位置（38% 高处），只动 transform
 function center(i) {
     const target = lineEls[i] ?? lineEls[0];
-    if (!target)
+    if (!target || !synced)
         return;
-    const y = target.offsetTop + target.offsetHeight / 2 - lyricsBox.clientHeight * 0.38;
-    if (jump) {
-        scroll.style.transition = "none";
-        scroll.style.transform = `translateY(${-Math.max(0, y)}px)`;
-        void scroll.offsetHeight;
-        scroll.style.transition = "";
-        jump = false;
-        return;
-    }
-    scroll.style.transform = `translateY(${-Math.max(0, y)}px)`;
+    baseY = Math.max(0, target.offsetTop + target.offsetHeight / 2 - lyricsBox.clientHeight * 0.38);
+    place(baseY + browseY, jump);
+    jump = false;
 }
+// 换句：只给前后几句换远近的样子，不扫整首（Fable 5.2 审查第 12 条）
+function mark(from, to) {
+    const lo = Math.max(0, Math.min(from, to) - 5);
+    const hi = Math.min(lineEls.length - 1, Math.max(from, to) + 5);
+    for (let k = lo; k <= hi; k++) {
+        const e = lineEls[k];
+        if (!e)
+            continue;
+        const d = Math.abs(k - to);
+        e.classList.toggle("now", k === to);
+        e.classList.toggle("past", k < to);
+        e.classList.toggle("soon", k === to + 1);
+        e.classList.toggle("near", k === to - 1);
+        e.classList.toggle("far", d >= 2 && d < 4);
+    }
+}
+// 滚轮翻看：有时间轴时按 transform 挪，停手 4 秒回到当前句；纯文本时是普通滚动，不拦
+lyricsBox.addEventListener("wheel", (e) => {
+    if (!synced)
+        return;
+    e.preventDefault();
+    const max = Math.max(0, scroll.scrollHeight - lyricsBox.clientHeight);
+    browseY = Math.max(-baseY, Math.min(max - baseY, browseY + e.deltaY));
+    browseUntil = performance.now() + BROWSE_MS;
+    place(baseY + browseY, true);
+    kick();
+}, { passive: false });
 let lastSecond = -1;
-function frame() {
+const kick = frameLoop(() => {
     const np = s.np;
-    if (np) {
-        const raw = s.ctx.media.positionAt(np);
-        const d = np.durationMs ?? 0;
-        fill.style.transform = `scaleX(${d ? Math.min(1, raw / d) : 0})`;
-        const sec = Math.floor(raw / 1000);
-        if (sec !== lastSecond) {
-            lastSecond = sec;
-            elapsed.textContent = clock(raw);
-            total.textContent = d ? clock(d) : "";
-        }
-        const lines = s.lyrics?.synced ? s.lyrics.lines : [];
+    if (!np)
+        return false;
+    const raw = s.ctx.media.positionAt(np);
+    const d = np.durationMs ?? 0;
+    fill.style.transform = `scaleX(${d ? Math.min(1, raw / d) : 0})`;
+    const sec = Math.floor(raw / 1000);
+    if (sec !== lastSecond) {
+        lastSecond = sec;
+        elapsed.textContent = clock(raw);
+        total.textContent = d ? clock(d) : "";
+    }
+    if (browseY !== 0 && performance.now() > browseUntil) {
+        browseY = 0;
+        place(baseY, false);
+    }
+    if (synced && s.lyrics) {
         const pos = s.position();
-        const i = lineIndexAt(lines, pos);
+        const i = lineIndexAt(s.lyrics.lines, pos);
         if (i !== current) {
-            const old = lineEls[current];
-            if (old) {
-                old.classList.remove("now");
-                old.classList.add("past");
-                clearLine(old);
-            }
-            lineEls.forEach((e, k) => {
-                const d = Math.abs(k - i);
-                e.classList.toggle("past", k < i);
-                e.classList.toggle("far", d >= 2 && d < 4);
-                e.classList.toggle("farther", d >= 4);
-            });
-            lineEls[i]?.classList.add("now");
+            painter?.reset();
+            mark(current, i);
             current = i;
+            const line = s.lyrics.lines[i];
+            const box = lineEls[i];
+            painter = line && box && !box.classList.contains("credit") ? new LinePainter(box, line) : undefined;
             center(i);
         }
-        const line = lines[i];
-        const box = lineEls[i];
-        if (line && box)
-            paintLine(box, line, pos);
+        painter?.paint(pos);
     }
-    requestAnimationFrame(frame);
-}
+    // 暂停了：画完这一帧就停；翻看时还要等它回到当前句
+    return np.playing || browseY !== 0;
+});
 s.onChange(render);
 s.ctx.onTheme(render);
 window.addEventListener("resize", () => {
@@ -144,4 +201,3 @@ window.addEventListener("resize", () => {
     center(current);
 });
 render();
-requestAnimationFrame(frame);

@@ -1,47 +1,76 @@
 import { searchLyrics } from "../index.js";
-// 歌词的取和存：先看插件自己的数据里有没有这首的缓存，没有再去各源查。后台和几个页面都用这一份，
-// 谁先查到谁存，别的直接读缓存。插件的数据整份最多 1MB，所以只留最近的几十首。
+// 歌词的取和存。只有后台去各源查、写缓存（插件的数据里 lyrics 这个键）；
+// 页面只读缓存，没有就等后台查完（waitLyrics），主人点「重新找歌词」时页面才自己查一次。
+// 这样同一首歌不会三处同时查三遍，也不会几处同时写把彼此盖掉（Fable 5.2 审查第 11 条）。
 const MAX_CACHED = 30;
-const DATA_KEY = "lyrics";
+const LYRICS_KEY = "lyrics";
 const OFFSETS_KEY = "offsets";
+// 查过没有的，过这么久再查一次：那一次可能只是断网，不能一直当成「这首没有歌词」
+const MISS_TTL_MS = 30 * 60_000;
 function record(v) {
     return typeof v === "object" && v !== null && !Array.isArray(v) ? v : {};
 }
 // 宿主代发 http：不受跨域限制，能带 Referer、User-Agent、Cookie（数据层各源需要）
 export function hostHttp(ctx) {
-    return (req) => ctx.http.fetch(req.url, { method: req.method ?? "GET", headers: req.headers ?? {}, ...(req.body !== undefined ? { body: req.body } : {}) });
+    return (req) => ctx.http.fetch(req.url, {
+        method: req.method ?? "GET",
+        headers: req.headers ?? {},
+        ...(req.body !== undefined ? { body: req.body } : {}),
+    });
 }
-// 缓存里的一首：null 是查过、没有歌词；undefined 是没查过
-export async function cachedLyrics(ctx, key) {
-    const hit = record(record(await ctx.data.get())[DATA_KEY])[key];
-    return hit ? hit.lyrics : undefined;
+// 缓存里的一首：歌词；null 是查过、没有；undefined 是没查过或「没有」已经过期
+export async function cachedLyrics(ctx, key, now = Date.now()) {
+    const hit = record(await ctx.data.read(LYRICS_KEY))[key];
+    if (!hit)
+        return undefined;
+    if (hit.lyrics === null && now - hit.at > MISS_TTL_MS)
+        return undefined;
+    return hit.lyrics;
 }
+// 去各源查并写进缓存。后台换歌时调；页面只在主人点「重新找歌词」时调（fresh）
 export async function loadLyrics(ctx, np, sources, opts = {}) {
     if (!opts.fresh) {
         const hit = await cachedLyrics(ctx, np.trackKey);
         if (hit !== undefined)
             return hit;
     }
-    const result = await searchLyrics({ title: np.title, artist: np.artist, ...(np.album ? { album: np.album } : {}), ...(np.durationMs ? { durationMs: np.durationMs } : {}) }, { http: hostHttp(ctx), sources, ...(opts.signal ? { signal: opts.signal } : {}) });
+    const result = await searchLyrics({
+        title: np.title,
+        artist: np.artist,
+        ...(np.album ? { album: np.album } : {}),
+        ...(np.durationMs ? { durationMs: np.durationMs } : {}),
+    }, { http: hostHttp(ctx), sources, ...(opts.signal ? { signal: opts.signal } : {}) });
+    opts.signal?.throwIfAborted();
     const lyrics = result?.lyrics ?? null;
-    const data = record(await ctx.data.get());
-    const all = { ...record(data[DATA_KEY]), [np.trackKey]: { lyrics, at: Date.now() } };
+    const all = { ...record(await ctx.data.read(LYRICS_KEY)), [np.trackKey]: { lyrics, at: Date.now() } };
     // 只留最近的 MAX_CACHED 首
     const kept = Object.entries(all)
         .sort((a, b) => record(b[1]).at - record(a[1]).at)
         .slice(0, MAX_CACHED);
-    await ctx.data.save({ ...data, [DATA_KEY]: Object.fromEntries(kept) });
+    await ctx.data.write(LYRICS_KEY, Object.fromEntries(kept));
     return lyrics;
+}
+// 页面等后台查完：隔一会儿读一次缓存，最多等 timeoutMs；等不到回 null（显示「没找到」，主人可以点重新找）
+export async function waitLyrics(ctx, key, opts = {}) {
+    const deadline = Date.now() + (opts.timeoutMs ?? 20_000);
+    for (;;) {
+        opts.signal?.throwIfAborted();
+        const hit = await cachedLyrics(ctx, key);
+        if (hit !== undefined)
+            return hit;
+        if (Date.now() >= deadline)
+            return null;
+        await new Promise((r) => setTimeout(r, opts.everyMs ?? 800));
+    }
 }
 // 这一首单独调的偏移（毫秒）：桌面卡片上的 − / + 调的是它，叠在设置里的整体偏移上
 export async function trackOffset(ctx, key) {
-    const v = record(record(await ctx.data.get())[OFFSETS_KEY])[key];
+    const v = record(await ctx.data.read(OFFSETS_KEY))[key];
     return typeof v === "number" && Number.isFinite(v) ? v : 0;
 }
 export async function saveTrackOffset(ctx, key, ms) {
-    const data = record(await ctx.data.get());
-    const offsets = { ...record(data[OFFSETS_KEY]), [key]: ms };
+    const offsets = { ...record(await ctx.data.read(OFFSETS_KEY)), [key]: ms };
     // 偏移只留最近的一百首，别让它慢慢把 1MB 吃掉
     const kept = Object.entries(offsets).slice(-100);
-    await ctx.data.save({ ...data, [OFFSETS_KEY]: Object.fromEntries(kept) });
+    await ctx.data.write(OFFSETS_KEY, Object.fromEntries(kept));
 }

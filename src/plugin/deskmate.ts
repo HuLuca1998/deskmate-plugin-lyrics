@@ -26,7 +26,13 @@ export interface Theme {
 export interface PluginContext {
   id: string;
   settings: { get(): Values; onChange(fn: (values: Values) => void): () => void };
-  data: { get(): Promise<Record<string, unknown>>; save(value: Record<string, unknown>): Promise<void> };
+  data: {
+    get(): Promise<Record<string, unknown>>;
+    save(value: Record<string, unknown>): Promise<void>;
+    // 插件接口 1.1：只读、只改一个键，几处同时存也不会互相盖掉
+    read(key: string): Promise<unknown>;
+    write(key: string, value: unknown): Promise<void>;
+  };
   http: {
     fetch(
       url: string,

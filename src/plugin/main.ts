@@ -11,6 +11,7 @@ import { creditCount, lineIndexAt, secondLine } from "./timeline.ts";
 const WIDGET = "two-lines";
 // 多久看一次换没换句：一句歌词至少一两秒，250ms 够及时，又不费
 const TICK_MS = 250;
+const OFFSET_POLL_MS = 3_000;
 
 export async function activate(ctx: PluginContext): Promise<void> {
   let settings = readSettings(ctx.settings.get());
@@ -35,7 +36,6 @@ export async function activate(ctx: PluginContext): Promise<void> {
     const index = lineIndexAt(lines, pos);
     if (!force && index === lastIndex) return;
     lastIndex = index;
-    if (np) void trackOffset(ctx, np.trackKey).then((v) => (extra = v));
     // 开头的署名行（词：某某）不当歌词：这时第一行放歌名
     const credits = creditCount(lines);
     const line = index < credits ? undefined : lines[index];
@@ -87,5 +87,9 @@ export async function activate(ctx: PluginContext): Promise<void> {
     else push(true);
   });
   setInterval(() => push(false), TICK_MS);
+  // 桌面卡片上调了这首的偏移：隔几秒读一次，只读 offsets 这一个键（不拉回整份歌词缓存）
+  setInterval(() => {
+    if (np) void trackOffset(ctx, np.trackKey).then((v) => (extra = v));
+  }, OFFSET_POLL_MS);
   await onTrack(await ctx.media.now().catch(() => null));
 }

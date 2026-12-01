@@ -25,19 +25,38 @@ export function lineEl(line, cls) {
         box.append(el("div", "tr", line.translation));
     return box;
 }
-// 按位置给一句填色：唱过的字满、没唱到的空、正在唱的按比例。只改 CSS 变量，不动布局。
-export function paintLine(box, line, posMs) {
-    const spans = box.querySelectorAll(".main .w");
-    if (line.words?.length) {
-        line.words.forEach((w, i) => spans[i]?.style.setProperty("--p", wordProgress(w, posMs).toFixed(3)));
+// 给一句填色（Fable 5.2 审查第 12 条：原来每帧查一遍 DOM、给整句每个字都设一遍）：
+// 字的 span 建好就缓存；唱过的字设成 1 只做一次，每帧只改正在唱的那一个字。往回拖了进度就整句重来。
+export class LinePainter {
+    spans;
+    line;
+    // 已经设成唱完的最后一个字
+    done = -1;
+    constructor(box, line) {
+        this.spans = [...box.querySelectorAll(".main .w")];
+        this.line = line;
     }
-    else {
-        spans[0]?.style.setProperty("--p", posMs >= line.startMs ? "1" : "0");
+    paint(posMs) {
+        const words = this.line.words;
+        if (!words?.length) {
+            this.spans[0]?.style.setProperty("--p", posMs >= this.line.startMs ? "1" : "0");
+            return;
+        }
+        if (this.done >= 0 && posMs < (words[this.done]?.endMs ?? 0))
+            this.reset();
+        while (this.done + 1 < words.length && posMs >= (words[this.done + 1]?.endMs ?? Infinity)) {
+            this.done++;
+            this.spans[this.done]?.style.setProperty("--p", "1");
+        }
+        const current = words[this.done + 1];
+        if (current)
+            this.spans[this.done + 1]?.style.setProperty("--p", wordProgress(current, posMs).toFixed(3));
     }
-}
-export function clearLine(box) {
-    for (const s of box.querySelectorAll(".main .w"))
-        s.style.removeProperty("--p");
+    reset() {
+        for (const s of this.spans)
+            s.style.removeProperty("--p");
+        this.done = -1;
+    }
 }
 const PATHS = {
     play: "M8 5.5v13a1 1 0 0 0 1.5.86l10.4-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5Z",
