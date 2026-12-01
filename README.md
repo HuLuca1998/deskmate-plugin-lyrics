@@ -1,0 +1,137 @@
+# lyrics —— Deskmate 歌词插件的数据层
+
+这个库是 Deskmate 第一个外来插件「歌词插件」的**数据层**：给一首歌（歌名、歌手、专辑、时长），从网易云音乐、QQ 音乐、LRCLIB 并发查歌词，挑出最可信的一份，解析成统一模型。不含任何界面。
+
+查歌词的逻辑移植自开源 macOS 歌词 app [Yudaotor/lyrimuse](https://github.com/Yudaotor/lyrimuse)（GPL-3.0），本库因此同样以 GPL-3.0-only 发布。
+
+## 运行环境
+
+插件跑在 Chromium 沙箱渲染进程里，**没有 Node**。库里只用网页标准能力：`TextEncoder` / `TextDecoder`、`DecompressionStream`、`btoa`、正则的 Unicode 属性类。不用 `fs`、`Buffer`、`node:crypto`、`node:zlib`；WebCrypto 不支持 3DES，所以 QQ 的 3DES 是纯 TS 实现。
+
+网络请求**不直接 fetch**，由宿主注入：
+
+```ts
+type HttpFn = (req: { url: string; method?: "GET" | "POST"; headers?: Record<string, string>; body?: string })
+  => Promise<{ status: number; headers: Record<string, string>; body: string }>;
+```
+
+生产环境由宿主在主进程代发，所以不受跨域限制，也能带 `Referer` / `User-Agent` / `Cookie` 这类页面不让设的头。宿主的实现需要：
+
+- 原样转发 `headers`（下表各源都靠它们）；
+- 非 2xx 也照常返回 `status` 和 `body`，不要抛错（各源按状态码与应答体区分「没问成」和「查无」）；
+- 网络失败时抛错即可，库会把那一源当作没结果。
+
+## 用法
+
+```ts
+import { searchLyrics } from "@deskmate-plugins/lyrics";
+
+const result = await searchLyrics(
+  { title: "浮夸", artist: "陈奕迅", album: "U87", durationMs: 283_000 },
+  { http, sources: ["netease", "qq", "lrclib"], signal },
+);
+if (result) {
+  result.lyrics;   // 统一模型，见下
+  result.score;    // 打分，纯文本兜底时为 0
+  result.matched;  // 源曲库里配到的那一条：{ title, artists, album, durationMs? }
+}
+```
+
+- `sources` 省略时三个源都查；`signal` 取消时抛 `AbortError`。
+- 全都过不了门时返回 `undefined`。
+
+## 统一模型
+
+```ts
+interface LyricLine {
+  startMs: number; endMs: number; text: string;
+  words?: { text: string; startMs: number; endMs: number }[];  // 逐字，只有逐字歌词才有
+  translation?: string;                                         // 译文（网易云 tlyric、QQ trans）
+}
+interface Lyrics {
+  source: "netease" | "qq" | "lrclib"; songId: string;
+  lines: LyricLine[];
+  synced: boolean;      // false = 纯文本，各行时间都是 0
+  wordByWord: boolean;  // 至少一部分行带 words
+}
+```
+
+时间都是毫秒、从曲首算起的绝对时间。逐行歌词的 `endMs` 是下一句的开始（最后一句 +5 秒）；逐字歌词照源里的行长和词长。
+
+## 怎么挑
+
+1. **身份门**：各源的搜索结果先过「歌名、歌手对得上」——歌名只认归一化后相等、去括号后相等、或中英双语别名，**绝不认子串**（「Real Love」不能配「Real Love Baby」）；歌手认合作署名里的任一位。源自报时长跟本地差 12% 以上的排到后面。每个源最多为排前两条的曲目取歌词。
+2. **打分**（`src/match.ts`）：先判废——不是真的逐行带时间戳（至少 3 行、过半带时间戳、至少 3 个不同时间）、整份只是职员表或纯音乐占位、本地是伴奏版。然后累加：末句与时长吻合 +100～300、超过曲长 5 秒以上 −700、明显对不上 −500、源自报的是另一次录音 −400、**可用的逐字 +400**、真正在唱的行数（封顶 200）、版本限定词对不上（Live / Demo / 伴奏…）−600、专辑亲和 +40～150、标题吻合 +30～120、带译文 +50；扣完夹到 1。来源本身不加分。
+3. **选择**：带时间戳且分数 ≥ 1 的取最高分（同分按 `sources` 先后）。逐字的 +400 让「逐字 > 逐行」在同等条件下成立，但一份时长、版本都对不上的逐字不会压过一份全对的逐行。一份带时间戳的都没有时，才退到歌名歌手都对得上的纯文本（「无时间」排最后）。
+
+## 各源
+
+| 源 | 搜索 | 取词 | 需要的请求头 |
+|---|---|---|---|
+| 网易云 | `music.163.com/api/search/get`，空或被拒时 `/api/cloudsearch/pc` | `/api/song/lyric/v1`（一次拿齐 lrc、tlyric、yrc 明文逐字），没问成退老接口 `/api/song/lyric`（没有逐字） | `Referer: https://music.163.com/`、`User-Agent` |
+| QQ 音乐 | `c.y.qq.com` / `shc.y.qq.com` 的 `client_search_cp`（`new_json=1`） | 网关 `u.y.qq.com/cgi-bin/musicu.fcg` 先 `GetSession` 拿匿名会话，再 `GetPlayLyricInfo` 取 qrc 逐字与译文（3DES + zlib 的 hex 密文）；网关没问成走 `lyric_download.fcg`；两边都没给整行时问 `fcg_query_lyric_new.fcg` | 网页接口：`Referer: https://y.qq.com/`、浏览器 `User-Agent`；网关：`Content-Type: application/json`、`Cookie: tmeLoginType=-1;`、`User-Agent: okhttp/3.14.9` |
+| LRCLIB | `lrclib.net/api/get`（先带专辑、再不带），都不中再 `/api/search`（各歌名变体并发） | 搜索应答里直接带歌词，不再请求 | `User-Agent`（LRCLIB 要求标识调用方，宿主可换成自己的） |
+
+不需要登录，也不需要用户的 Cookie。网易云限流时照样回 HTTP 200，拒绝写在应答体的 `code` 里（如 405），库按「没问成」处理并换路。
+
+## 来源
+
+移植自 [Yudaotor/lyrimuse](https://github.com/Yudaotor/lyrimuse) 提交 `9d74d78`（2026-11-19），每个函数的注释里写了原文件名：
+
+| 本库 | Lyrimuse 原文件 |
+|---|---|
+| `src/crypto/des3.ts` | `lyrimuse-engine/des3_qmusic.go`、`qq.go` 的 `decryptQRC` |
+| `src/parse/lrc.ts` | `lyrimuse/Sources/LyrimuseCore/Lyrics/LRCParser.swift`、`lyrimuse-engine/wordtimedlrc.go`、`match.go`（`isTimedLRC`）、`shared/lyric-notices.json` |
+| `src/parse/yrc.ts` | `lyrimuse/Sources/LyrimuseCore/Lyrics/YRCParser.swift`、`lyrimuse-engine/yrcwhitespace.go` |
+| `src/parse/qrc.ts` | `lyrimuse-engine/qq.go`（`extractQRCLyricContent`、`qrcToYRC`、`qrcToLineLRC`、辅助轨清洗）、`qqfallback.go` |
+| `src/names.ts` | `lyrimuse-engine/match.go`（归一化、歌名门、版本限定词、专辑分、歌手比对、搜索词变体）、`fold.go`、`artistnameform.go`、`titledash.go` |
+| `src/match.ts` | `lyrimuse-engine/match.go`（`scoreLyricCandidateDetailed` 核心各档、判废、末句时间戳、时长、逐字覆盖率）、`lyricmarker.go`、`lyricspeaker.go`、`netease.go` |
+| `src/sources/netease.ts` | `lyrimuse-engine/netease.go`、`neteasefallback.go` |
+| `src/sources/qq.ts` | `lyrimuse-engine/qq.go`、`qqfallback.go` |
+| `src/sources/lrclib.ts` | `lyrimuse-engine/lrclib.go` |
+
+QQ 音乐 QRC 的 3DES 不是标准 DES，Lyrimuse 注明它逐字移植自社区逆向的实现：[WXRIW/QQMusicDecoder](https://github.com/WXRIW/QQMusicDecoder)（C#）与 [chenmozhijin/LDDC](https://github.com/chenmozhijin/LDDC)（Python）。本库保留全部魔数与位运算顺序，并用 Lyrimuse 原版 Go 代码跑出的已知答案逐字节核对。
+
+测试样例大多搬自 Lyrimuse 的 Go 测试（`*_test.go`），期望值原样照抄，每条测试注释里写了出处。
+
+## 与 Lyrimuse 的差异
+
+第一版只搬核心，下面这些没有搬，行为可能与 Lyrimuse 不同：
+
+- **繁简转换**：Lyrimuse 比对前先繁转简（`toSimplified`），本库没有，「周杰倫」配不上「周杰伦」。变音折叠用 NFD 去组合符号代替 Go 的逐字表。
+- **打分**：没有跨源正文共识、末尾时间点互相印证、语种版本（粤语 / 国语）判决、同源加权、标题吻合撤销逐字加分、「同一次录音」的版本限定词豁免、歌名编号冲突、错语言歌词判废；行数直接按行数算，没有按每行词数折算，所以切得更碎的那份会多拿一点分；译文不区分语言。
+- **歌手比对**：没有 CV 署名展开、「々」展开、手工别名表、仿冒号名单。
+- **网易云**：没有 eapi 加密写法、备用主机、按端点分桶的退避节流、本地客户端曲库、「歌手对不上但时长 3% 内」的只给歌词兜底。
+- **QQ**：没有 smartbox 补充搜索、按专辑找曲目、本机客户端缓存、假名标注、罗马音（模型里没有这个字段）。
+- **LRCLIB**：没有 503 / 429 按 `Retry-After` 重试，没有解析 `lyricsfile`（里面的逐字与罗马音）。
+- **没有缓存**：每次调用都重新请求（QQ 的匿名会话例外，进程内缓存 6 小时，`clearQqSession()` 可清）。
+- 段落标记、署名行、QQ 歌词开头的「歌名 - 歌手」抬头行都原样留在 `lines` 里，要不要显示由界面决定。
+
+## 开发
+
+```sh
+npm install          # 只有 typescript 一个 devDependency，没有运行时依赖
+npm test             # node --test，Node 直接跑 .ts（类型剥离）
+npm run typecheck    # tsc --noEmit
+npm run smoke        # 真实网络冒烟，不进 npm test
+```
+
+- 测试文件放在被测文件旁，`xxx.test.ts`；`types/node-test.d.ts` 是测试用的 `node:test` / `node:assert/strict` 最小声明（不装 `@types/node`）。
+- 源码只能用 ES2023 + DOM 的类型；相对引用带 `.ts` 后缀；不用 `enum`、不用构造函数参数属性（Node 的类型剥离不支持）。
+
+```
+src/
+  model.ts         统一模型
+  http.ts          注入的 http 类型与请求小工具
+  index.ts         入口 searchLyrics：编排与拼装
+  match.ts         打分与检索层挑选
+  names.ts         歌名、歌手、专辑的归一化与比对
+  crypto/des3.ts   QQ qrc 的 3DES 解密与 zlib 解压
+  parse/           lrc、yrc、qrc 三种格式的解析
+  sources/         netease、qq、lrclib 三个源
+scripts/smoke.ts   真实网络冒烟
+```
+
+## 许可
+
+GPL-3.0-only，全文见 [LICENSE](LICENSE)。
