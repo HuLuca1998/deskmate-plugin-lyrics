@@ -38,6 +38,20 @@ export function secondLine(lines, index, prefer) {
     }
     return undefined;
 }
+// 署名行：QQ、网易云的歌词开头常带「词：某某」「编曲：某某」这类行，它们不是歌词。
+// 认法：冒号前是一个不太长、不带空格的名头，冒号后有内容。只在第一句真歌词之前认，免得误伤歌词里的冒号。
+const CREDIT = /^[^\s：:]{1,10}\s*[：:]\s*\S/;
+export function creditCount(lines) {
+    let n = 0;
+    for (const line of lines) {
+        const text = line.text.trim();
+        if (text === "" || CREDIT.test(text))
+            n++;
+        else
+            break;
+    }
+    return n;
+}
 // 毫秒写成 m:ss，给进度条两头用。
 export function clock(ms) {
     const s = Math.max(0, Math.floor(ms / 1000));

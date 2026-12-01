@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { LyricLine } from "../model.ts";
-import { clock, lineIndexAt, secondLine, wordProgress } from "./timeline.ts";
+import { clock, creditCount, lineIndexAt, secondLine, wordProgress } from "./timeline.ts";
 
 const lines: LyricLine[] = [
   { startMs: 1000, endMs: 3000, text: "第一句", translation: "first" },
@@ -39,4 +39,13 @@ test("时间写成 m:ss", () => {
   assert.equal(clock(0), "0:00");
   assert.equal(clock(65_400), "1:05");
   assert.equal(clock(-5), "0:00");
+});
+
+test("署名行：只认开头那几行，歌词里带冒号的不算", () => {
+  const mk = (text: string): LyricLine => ({ startMs: 0, endMs: 0, text });
+  assert.equal(creditCount([mk("词：周杰伦"), mk("曲: 周杰伦"), mk(""), mk("编曲：林迈可"), mk("故事的小黄花")]), 4);
+  assert.equal(creditCount([mk("故事的小黄花"), mk("词：周杰伦")]), 0, "第一句真歌词之后的不算");
+  assert.equal(creditCount([mk("那天晚上我在路边听见他说：我爱你")]), 0, "冒号前太长的不算");
+  assert.equal(creditCount([mk("Lyrics by: someone")]), 0, "冒号前带空格的不算");
+  assert.equal(creditCount([]), 0);
 });

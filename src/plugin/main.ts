@@ -2,7 +2,7 @@ import type { Lyrics } from "../model.ts";
 import type { NowPlaying, PluginContext } from "./deskmate.ts";
 import { loadLyrics, trackOffset } from "./library.ts";
 import { readSettings } from "./settings.ts";
-import { lineIndexAt, secondLine } from "./timeline.ts";
+import { creditCount, lineIndexAt, secondLine } from "./timeline.ts";
 
 // 歌词插件的后台（Deskmate 的沙箱宿主页面加载它，调 activate）：
 // 跟着正在播放换歌就查歌词，每换一句交一次「两行歌词」组件的内容。
@@ -36,14 +36,16 @@ export async function activate(ctx: PluginContext): Promise<void> {
     if (!force && index === lastIndex) return;
     lastIndex = index;
     if (np) void trackOffset(ctx, np.trackKey).then((v) => (extra = v));
-    const line = lines[index];
+    // 开头的署名行（词：某某）不当歌词：这时第一行放歌名
+    const credits = creditCount(lines);
+    const line = index < credits ? undefined : lines[index];
     const title = np.artist ? `${np.title} — ${np.artist}` : np.title;
     void ctx.widgets.update(WIDGET, {
       shape: "lyrics",
       line: line?.text.trim()
         ? { text: line.text, ...(line.words ? { words: line.words.map((w) => ({ text: w.text, startMs: w.startMs, endMs: w.endMs })) } : {}) }
         : { text: title },
-      ...(lines.length ? { next: secondLine(lines, index, settings.second) ?? "" } : {}),
+      ...(lines.length ? { next: secondLine(lines, Math.max(index, credits - 1), settings.second) ?? "" } : {}),
       // 界面层按 positionMs + (now − atMs) × rate 往后推；偏移在这里加进去，界面层不用管
       positionMs: pos,
       atMs: now,

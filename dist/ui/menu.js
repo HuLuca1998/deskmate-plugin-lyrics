@@ -1,4 +1,4 @@
-import { clock, lineIndexAt } from "../plugin/timeline.js";
+import { clock, creditCount, lineIndexAt } from "../plugin/timeline.js";
 import { clearLine, el, icon, iconButton, lineEl, paintLine, texts } from "./dom.js";
 import { css, FALLBACK, paletteOf } from "./palette.js";
 import { Session } from "./session.js";
@@ -73,16 +73,28 @@ function render() {
     if (s.lyrics !== shownLyrics) {
         shownLyrics = s.lyrics;
         current = -2;
-        lineEls = (s.lyrics?.lines ?? []).map((line) => lineEl(line, "line"));
+        const credits = creditCount(s.lyrics?.lines ?? []);
+        lineEls = (s.lyrics?.lines ?? []).map((line, k) => lineEl(line, k < credits ? "line credit" : "line"));
         scroll.replaceChildren(...lineEls);
+        jump = true;
     }
 }
+// 刚换了歌词（或刚打开）时直接跳到位：不然会从第一句一路滑过去
+let jump = true;
 // 把第 i 句挪到偏上的位置（38% 高处），只动 transform
 function center(i) {
     const target = lineEls[i] ?? lineEls[0];
     if (!target)
         return;
     const y = target.offsetTop + target.offsetHeight / 2 - lyricsBox.clientHeight * 0.38;
+    if (jump) {
+        scroll.style.transition = "none";
+        scroll.style.transform = `translateY(${-Math.max(0, y)}px)`;
+        void scroll.offsetHeight;
+        scroll.style.transition = "";
+        jump = false;
+        return;
+    }
     scroll.style.transform = `translateY(${-Math.max(0, y)}px)`;
 }
 let lastSecond = -1;
@@ -108,7 +120,12 @@ function frame() {
                 old.classList.add("past");
                 clearLine(old);
             }
-            lineEls.forEach((e, k) => e.classList.toggle("past", k < i));
+            lineEls.forEach((e, k) => {
+                const d = Math.abs(k - i);
+                e.classList.toggle("past", k < i);
+                e.classList.toggle("far", d >= 2 && d < 4);
+                e.classList.toggle("farther", d >= 4);
+            });
             lineEls[i]?.classList.add("now");
             current = i;
             center(i);
@@ -122,6 +139,9 @@ function frame() {
 }
 s.onChange(render);
 s.ctx.onTheme(render);
-window.addEventListener("resize", () => center(current));
+window.addEventListener("resize", () => {
+    jump = true;
+    center(current);
+});
 render();
 requestAnimationFrame(frame);

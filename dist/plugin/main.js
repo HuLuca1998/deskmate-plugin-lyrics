@@ -1,6 +1,6 @@
 import { loadLyrics, trackOffset } from "./library.js";
 import { readSettings } from "./settings.js";
-import { lineIndexAt, secondLine } from "./timeline.js";
+import { creditCount, lineIndexAt, secondLine } from "./timeline.js";
 // 歌词插件的后台（Deskmate 的沙箱宿主页面加载它，调 activate）：
 // 跟着正在播放换歌就查歌词，每换一句交一次「两行歌词」组件的内容。
 // 逐字填色由 Deskmate 的界面层按进度自己画（adr-010 §4），这里不每帧推。
@@ -32,14 +32,16 @@ export async function activate(ctx) {
         lastIndex = index;
         if (np)
             void trackOffset(ctx, np.trackKey).then((v) => (extra = v));
-        const line = lines[index];
+        // 开头的署名行（词：某某）不当歌词：这时第一行放歌名
+        const credits = creditCount(lines);
+        const line = index < credits ? undefined : lines[index];
         const title = np.artist ? `${np.title} — ${np.artist}` : np.title;
         void ctx.widgets.update(WIDGET, {
             shape: "lyrics",
             line: line?.text.trim()
                 ? { text: line.text, ...(line.words ? { words: line.words.map((w) => ({ text: w.text, startMs: w.startMs, endMs: w.endMs })) } : {}) }
                 : { text: title },
-            ...(lines.length ? { next: secondLine(lines, index, settings.second) ?? "" } : {}),
+            ...(lines.length ? { next: secondLine(lines, Math.max(index, credits - 1), settings.second) ?? "" } : {}),
             // 界面层按 positionMs + (now − atMs) × rate 往后推；偏移在这里加进去，界面层不用管
             positionMs: pos,
             atMs: now,

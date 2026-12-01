@@ -1,4 +1,4 @@
-import { clock, lineIndexAt, secondLine } from "../plugin/timeline.js";
+import { clock, creditCount, lineIndexAt, secondLine } from "../plugin/timeline.js";
 import { el, icon, iconButton, lineEl, paintLine, texts } from "./dom.js";
 import { css, paletteOf } from "./palette.js";
 import { Session } from "./session.js";
@@ -57,7 +57,9 @@ function render() {
 // 换句时重画两行；还没到第一句、没歌词时第一行放提示或歌名
 function showLine(i) {
     const all = s.lyrics?.synced ? s.lyrics.lines : [];
-    nowLine = all[i];
+    // 还在署名行里：当没开始唱，第一行放歌名
+    const credits = creditCount(all);
+    nowLine = i < credits ? undefined : all[i];
     if (nowLine?.text.trim()) {
         nowBox = lineEl({ ...nowLine, translation: undefined }, "main-line");
         now.replaceChildren(nowBox);
@@ -67,7 +69,7 @@ function showLine(i) {
         const msg = s.state === "ready" ? (s.np?.title ?? "") : t()[s.state === "missing" ? "missing" : s.state];
         now.replaceChildren(el("div", "main-line", msg));
     }
-    next.textContent = all.length ? (secondLine(all, i, s.settings.second) ?? "") : "";
+    next.textContent = all.length ? (secondLine(all, Math.max(i, credits - 1), s.settings.second) ?? "") : "";
 }
 let lastSecond = -1;
 function frame() {
