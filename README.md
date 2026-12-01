@@ -135,3 +135,14 @@ scripts/smoke.ts   真实网络冒烟
 ## 许可
 
 GPL-3.0-only，全文见 [LICENSE](LICENSE)。
+
+## 作为 Deskmate 插件
+
+这个仓库本身就是 Deskmate 的外来插件（清单在 `deskmate-plugin.json`）：
+
+- **装**：Deskmate 的设置 → 插件 → 从地址安装，填这个仓库的 git 地址或本机路径。要 Deskmate 读得到正在播放（`brew install media-control`）。
+- **后台**（`src/plugin/main.ts`）：跟着正在播放换歌就查歌词，按歌缓存在插件自己的数据里；每换一句交一次「两行歌词」组件的内容，逐字填色由 Deskmate 按进度画。
+- **菜单页**（`ui/index.html` + `src/ui/menu.ts`）：左边封面、歌名、进度和播放控制，右边滚动歌词、当前句逐字填色。
+- **桌面歌词**（`ui/card.html` + `src/ui/card.ts`）：封面配色的渐变卡片，两行大字；鼠标移上去露出播放控制和这首歌的偏移。菜单页右下角的按钮打开它。
+- **设置**：整体偏移、第二行显示译文还是下一句、三个歌词源的开关，都在清单里，由 Deskmate 生成设置项。
+- **改了代码**：`npm run build` 编出 `dist/` 再提交。Deskmate 装插件时只拉仓库、不跑构建。
