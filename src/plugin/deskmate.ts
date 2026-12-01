@@ -1,0 +1,55 @@
+// Deskmate 交给插件的 ctx 里本插件用到的部分（Deskmate 仓库 server/src/plugins/sdk-runtime.ts 的 PluginContext）。
+// 插件仓库不依赖 Deskmate 仓库，这里抄一份；接口版本见 deskmate-plugin.json 的 engines.deskmate。
+
+export type Values = Record<string, boolean | number | string>;
+
+export interface NowPlaying {
+  trackKey: string;
+  title: string;
+  artist: string;
+  album?: string;
+  durationMs?: number;
+  positionMs: number;
+  atMs: number;
+  rate: number;
+  playing: boolean;
+  player: string;
+  artwork?: string;
+}
+
+export interface Theme {
+  scheme: "light" | "dark";
+  locale: string;
+  vars: Record<string, string>;
+}
+
+export interface PluginContext {
+  id: string;
+  settings: { get(): Values; onChange(fn: (values: Values) => void): () => void };
+  data: { get(): Promise<Record<string, unknown>>; save(value: Record<string, unknown>): Promise<void> };
+  http: {
+    fetch(
+      url: string,
+      init?: { method?: string; headers?: Record<string, string>; body?: string },
+    ): Promise<{ status: number; headers: Record<string, string>; body: string }>;
+  };
+  widgets: { update(widget: string, view: Record<string, unknown> | null): Promise<void> };
+  media: {
+    now(): Promise<NowPlaying | null>;
+    onChange(fn: (np: NowPlaying | null, available: boolean) => void): () => void;
+    control(action: "play" | "pause" | "toggle" | "next" | "previous"): Promise<void>;
+    seek(positionMs: number): Promise<void>;
+    positionAt(np: NowPlaying, nowMs?: number): number;
+  };
+  desktop: { open(card: string): Promise<void>; close(card: string): Promise<void> };
+  theme(): Theme | undefined;
+  onTheme(fn: (theme: Theme) => void): () => void;
+}
+
+// 页面里拿 ctx：sdk 由 Deskmate 在插件自己的来源下发（/__deskmate/sdk.js）。
+// 地址写成变量，免得 TypeScript 去找这个模块。
+export async function connect(): Promise<PluginContext> {
+  const url = "/__deskmate/sdk.js";
+  const sdk = (await import(url)) as { connect(): Promise<PluginContext> };
+  return sdk.connect();
+}
