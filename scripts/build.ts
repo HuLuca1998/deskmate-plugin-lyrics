@@ -3,8 +3,9 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
-const root = path.join(import.meta.dirname, "..");
+const root = fileURLToPath(new URL("..", import.meta.url));
 fs.rmSync(path.join(root, "dist"), { recursive: true, force: true });
 execFileSync(path.join(root, "node_modules", ".bin", "tsc"), ["-p", "tsconfig.build.json"], { cwd: root, stdio: "inherit" });
 const ui = path.join(root, "ui");
