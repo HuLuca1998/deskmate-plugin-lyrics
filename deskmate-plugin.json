@@ -1,0 +1,43 @@
+{
+  "id": "lyrics",
+  "name": "歌词",
+  "description": "跟着正在播放的歌显示逐字歌词：菜单页、两行歌词组件、桌面歌词。歌词从网易云、QQ 音乐、LRCLIB 查，移植自开源的 Lyrimuse。",
+  "version": "0.1.0",
+  "engines": { "deskmate": "^1.0" },
+  "main": "dist/plugin/main.js",
+  "ui": "dist/ui",
+  "permissions": {
+    "hosts": ["https://music.163.com", "https://c.y.qq.com", "https://shc.y.qq.com", "https://y.qq.com", "https://lrclib.net"],
+    "media": true
+  },
+  "contributes": {
+    "menu": [{ "id": "main", "title": "歌词", "icon": "music", "page": "index.html" }],
+    "widgets": [
+      {
+        "id": "two-lines",
+        "title": "两行歌词",
+        "description": "正在播放的歌的当前一句（逐字填色）和下一句或译文。在放歌时值得放到前面，没在放歌时显示为空。",
+        "sizes": [[4, 1], [6, 1], [6, 2], [8, 2]]
+      }
+    ],
+    "desktop": [{ "id": "card", "title": "桌面歌词", "page": "card.html", "width": 420, "height": 220 }],
+    "settings": {
+      "fields": [
+        { "key": "offset", "type": "number", "label": "歌词偏移（正数提前）", "default": 0, "min": -5, "max": 5, "step": 0.1, "unit": "秒" },
+        {
+          "key": "secondLine",
+          "type": "choice",
+          "label": "第二行显示",
+          "default": "translation",
+          "options": [
+            { "value": "translation", "label": "译文（没有时下一句）" },
+            { "value": "next", "label": "下一句" }
+          ]
+        },
+        { "key": "sourceQq", "type": "toggle", "label": "从 QQ 音乐找", "default": true },
+        { "key": "sourceNetease", "type": "toggle", "label": "从网易云音乐找", "default": true },
+        { "key": "sourceLrclib", "type": "toggle", "label": "从 LRCLIB 找", "default": true }
+      ]
+    }
+  }
+}
