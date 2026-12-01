@@ -331,3 +331,36 @@ export function artistMatches(a: string, b: string): boolean {
 export function anyArtistMatches(candidates: string[], artist: string): boolean {
   return candidates.some((c) => artistMatches(c, artist)) || artistMatches(candidates.join("/"), artist);
 }
+
+// ---- 搜索词 ----
+
+// isCatalogNoiseSubtitle（titledash.go，简化成一条正则）：破折号尾段是曲库噪音（「- 2015 Remaster」「- Mono」）。
+const catalogNoiseRe = /\b(remaster(ed)?|mono|stereo|deluxe|bonus track|anniversary)\b/i;
+
+// dashVersionTailAsBracket（titledash.go）：「X - 版本限定词 / 曲库噪音」当成「X (…)」处理；尾段是别的东西（「Hello - Goodbye」）不动。
+function dashTailAsBracket(title: string): string {
+  const t = title.trim();
+  const i = t.lastIndexOf(" - ");
+  if (i <= 0) return t;
+  const head = t.slice(0, i).trim();
+  const tail = t.slice(i + 3).trim();
+  if (!head || !tail) return t;
+  if (titleVersionTags(`(${tail})`).size === 0 && !catalogNoiseRe.test(tail)) return t;
+  return `${head} (${tail})`;
+}
+
+// searchTitleVariants（match.go）：拿哪些歌名去搜，按顺序试。括号里是「另一次录音」的限定词时原样优先（去掉它会搜回另一版录音）；
+// 其余（remaster、feat. 噪音）去括号优先——QQ 搜索框只要带括号就回 0 条，LRCLIB 带着 remaster 后缀又只回重制版。
+// 判定始终用本地原样歌名，这里放宽的只是「拿什么去搜」。
+export function searchTitleVariants(title: string): string[] {
+  const seen = new Set([title]);
+  const stripped: string[] = [];
+  for (const s of [stripParens(title), stripParens(dashTailAsBracket(title))]) {
+    if (s && !seen.has(s)) {
+      seen.add(s);
+      stripped.push(s);
+    }
+  }
+  if (stripped.length === 0) return [title];
+  return titleVersionTags(title).size > 0 ? [title, ...stripped] : [...stripped, title];
+}

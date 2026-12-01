@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   albumScore, albumTokens, anyArtistMatches, artistMatches, bilingualTitleEqual, lyricTitleAccepted, normLoose,
-  titleMatchTierPoints, versionTagsMismatch,
+  searchTitleVariants, titleMatchTierPoints, versionTagsMismatch,
 } from "./names.ts";
 
 test("normLoose：大小写、空白、标点、全角、变音都抹平", () => {
@@ -143,4 +143,22 @@ test("artistMatches：变音、合作署名、括号别名、CJK 旁空白", () 
   for (const [a, b, want] of cases) assert.equal(artistMatches(a, b), want, `${a} vs ${b}`);
   assert.ok(anyArtistMatches(["UMI", "V"], "UMI"));
   assert.ok(!anyArtistMatches(["Someone Else"], "Michael Jackson"));
+});
+
+// 取自 match_test.go TestSearchTitleVariants。
+test("searchTitleVariants：版本限定词原样优先，噪音括号去掉优先", () => {
+  const cases: [string, string, string[]][] = [
+    ["没有括号:只有一条", "Automatic", ["Automatic"]],
+    ["噪音括号:裸标题优先,原样作兜底", "Automatic (Remastered 2014)", ["Automatic", "Automatic (Remastered 2014)"]],
+    ["方括号同样算", "Hold My Hand [feat. Akon]", ["Hold My Hand", "Hold My Hand [feat. Akon]"]],
+    ["整个标题都在括号里", "(Untitled)", ["(Untitled)"]],
+    ["空标题", "", [""]],
+    ["版本限定词:原样优先", "Billie Jean (Single Version)", ["Billie Jean (Single Version)", "Billie Jean"]],
+    ["live 同理", "Hello (Live)", ["Hello (Live)", "Hello"]],
+    ["remaster 不算另一次录音", "Hello (Remastered 2015)", ["Hello", "Hello (Remastered 2015)"]],
+    ["破折号写法的版本限定词", "Hello - Live at Wembley", ["Hello - Live at Wembley", "Hello"]],
+    ["破折号写法的曲库噪音", "Hello - 2015 Remaster", ["Hello", "Hello - 2015 Remaster"]],
+    ["破折号尾段不是限定词:不动", "Hello - Goodbye", ["Hello - Goodbye"]],
+  ];
+  for (const [label, title, want] of cases) assert.deepEqual(searchTitleVariants(title), want, label);
 });
