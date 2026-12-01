@@ -1,0 +1,125 @@
+import type { LyricLine } from "../model.ts";
+import { wordProgress } from "../plugin/timeline.ts";
+
+// 页面上的小零件：一句歌词的 DOM 和逐字填色、几个图标、中英两份文字。
+
+export function el<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  cls?: string,
+  text?: string,
+): HTMLElementTagNameMap[K] {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+
+// 一句歌词：有逐字时间的每个字一个 span，填色靠 --p（0～1）；没有的整句一个 span。
+// 字是外人的歌词，一律当纯文本放进去（textContent），不拼 HTML。
+export function lineEl(line: LyricLine, cls: string): HTMLElement {
+  const box = el("div", cls);
+  const main = el("div", "main");
+  if (line.words?.length) {
+    for (const w of line.words) main.append(el("span", "w", w.text));
+  } else {
+    main.append(el("span", "w", line.text));
+  }
+  box.append(main);
+  if (line.translation) box.append(el("div", "tr", line.translation));
+  return box;
+}
+
+// 按位置给一句填色：唱过的字满、没唱到的空、正在唱的按比例。只改 CSS 变量，不动布局。
+export function paintLine(box: HTMLElement, line: LyricLine, posMs: number): void {
+  const spans = box.querySelectorAll<HTMLElement>(".main .w");
+  if (line.words?.length) {
+    line.words.forEach((w, i) => spans[i]?.style.setProperty("--p", wordProgress(w, posMs).toFixed(3)));
+  } else {
+    spans[0]?.style.setProperty("--p", posMs >= line.startMs ? "1" : "0");
+  }
+}
+
+export function clearLine(box: HTMLElement): void {
+  for (const s of box.querySelectorAll<HTMLElement>(".main .w")) s.style.removeProperty("--p");
+}
+
+const PATHS: Record<string, string> = {
+  play: "M8 5.5v13a1 1 0 0 0 1.5.86l10.4-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5Z",
+  pause: "M7 5h3.5v14H7zM13.5 5H17v14h-3.5z",
+  next: "M5 6.2v11.6a.8.8 0 0 0 1.25.66L14 13.2V17h2.5V7H14v3.8L6.25 5.54A.8.8 0 0 0 5 6.2ZM17.5 7H20v10h-2.5z",
+  prev: "M19 6.2v11.6a.8.8 0 0 1-1.25.66L10 13.2V17H7.5V7H10v3.8l7.75-5.26A.8.8 0 0 1 19 6.2ZM4 7h2.5v10H4z",
+  refresh: "M20 11a8 8 0 1 0-2.34 5.66M20 4v7h-7",
+  desktop: "M4 5h16v11H4zM9 20h6M12 16v4",
+  minus: "M6 12h12",
+  plus: "M6 12h12M12 6v12",
+};
+const FILLED = new Set(["play", "pause", "next", "prev"]);
+
+export function icon(name: keyof typeof PATHS | string): SVGSVGElement {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("aria-hidden", "true");
+  const p = document.createElementNS(ns, "path");
+  p.setAttribute("d", PATHS[name] ?? "");
+  if (FILLED.has(name)) p.setAttribute("fill", "currentColor");
+  else {
+    p.setAttribute("fill", "none");
+    p.setAttribute("stroke", "currentColor");
+    p.setAttribute("stroke-width", "2");
+    p.setAttribute("stroke-linecap", "round");
+    p.setAttribute("stroke-linejoin", "round");
+  }
+  svg.append(p);
+  return svg;
+}
+
+// 图标按钮：用途写进悬停提示和无障碍标签（Deskmate 的规矩，插件也照着做）
+export function iconButton(name: string, label: string, onClick: () => void, cls = "btn"): HTMLButtonElement {
+  const b = el("button", cls);
+  b.type = "button";
+  b.title = label;
+  b.setAttribute("aria-label", label);
+  b.append(icon(name));
+  b.addEventListener("click", onClick);
+  return b;
+}
+
+const TEXT = {
+  zh: {
+    idle: "现在没有在放歌",
+    loading: "正在找歌词……",
+    missing: "没找到这首的歌词",
+    unavailable: "读不到正在播放：这台电脑要先装 media-control",
+    prev: "上一首",
+    next: "下一首",
+    play: "播放",
+    pause: "暂停",
+    refresh: "重新找歌词",
+    desktop: "桌面歌词",
+    earlier: "歌词提前 0.1 秒",
+    later: "歌词推后 0.1 秒",
+    offset: "歌词",
+  },
+  en: {
+    idle: "Nothing is playing",
+    loading: "Looking for lyrics…",
+    missing: "No lyrics found for this song",
+    unavailable: "Can't read what's playing: install media-control first",
+    prev: "Previous",
+    next: "Next",
+    play: "Play",
+    pause: "Pause",
+    refresh: "Find lyrics again",
+    desktop: "Desktop lyrics",
+    earlier: "Show lyrics 0.1 s earlier",
+    later: "Show lyrics 0.1 s later",
+    offset: "Lyrics",
+  },
+};
+
+export type TextKey = keyof (typeof TEXT)["zh"];
+
+export function texts(locale: string | undefined): (typeof TEXT)["zh"] {
+  return locale && !locale.startsWith("zh") ? TEXT.en : TEXT.zh;
+}
