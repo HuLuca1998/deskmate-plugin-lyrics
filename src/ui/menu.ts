@@ -90,7 +90,16 @@ async function swapArt(src: string | undefined): Promise<void> {
   }
   art.classList.add("swap");
   bgArt.classList.add("swap");
-  await new Promise((r) => setTimeout(r, 160));
+  // 等淡出真的播完再换图（时长跟着 Deskmate 的动效档走，不写死）；兜底 260ms，减少动态效果时没有过渡也不会卡住
+  await new Promise<void>((r) => {
+    const done = (): void => {
+      clearTimeout(timer);
+      art.removeEventListener("transitionend", done);
+      r();
+    };
+    const timer = setTimeout(done, 260);
+    art.addEventListener("transitionend", done);
+  });
   art.src = src ?? "";
   bgArt.src = src ?? "";
   document.body.classList.toggle("has-art", Boolean(src));
