@@ -74,7 +74,29 @@ body {
 .lyrics.plain .scroll { padding: 24px 0 64px; transform: none; transition: none; }
 .lyrics.plain .line { opacity: 0.9; transform: none; filter: none; font-size: clamp(16px, 2vw, 22px); font-weight: 600; }
 
-.tools { position: fixed; right: 16px; bottom: 14px; display: flex; gap: 4px; padding: 4px; border-radius: 999px; background: rgb(0 0 0 / 0.22); }
+.tools {
+  position: fixed;
+  right: 16px;
+  bottom: 14px;
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 0.12);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.18), 0 4px 14px rgb(0 0 0 / 0.18);
+}
+
+/* 桌面大窗口模式（stage.html，参考图二）：圆角卡片外框、深色毛玻璃渐变、细亮内描边 */
+:root[data-desktop="1"], :root[data-desktop="1"] body { background: transparent; }
+:root[data-desktop="1"] .bg {
+  border-radius: var(--tile-radius, 18px);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.16);
+}
+:root[data-desktop="1"] .layout {
+  grid-template-columns: minmax(210px, 270px) 1fr;
+  gap: clamp(24px, 5vw, 52px);
+  padding: 36px 40px 28px;
+}
 
 /* 面板窄了：只留歌词，上面一行小抬头 */
 @media (max-width: 560px) {
@@ -86,15 +108,17 @@ body {
   .bar, .times, .controls { display: none; }
 }
 
-/* 浅色主题（Deskmate 交来的 data-scheme）：底上压一层白，字换成深色（Fable 5.2 第二轮审查第 11 条：原来浅色下也是整块深色） */
-:root[data-scheme="light"] body { --on: #111; --off: rgb(0 0 0 / 0.35); background: #f4f4f6; color: #111; }
-:root[data-scheme="light"] .bg::after { background: rgb(255 255 255 / 0.62); }
-:root[data-scheme="light"] .line:not(.now) .w { color: #111; }
-:root[data-scheme="light"] .line .main { --off: rgb(0 0 0 / 0.38); }
-:root[data-scheme="light"] .sub, :root[data-scheme="light"] .times, :root[data-scheme="light"] .hint { color: rgb(0 0 0 / 0.62); }
-:root[data-scheme="light"] .bar { background: rgb(0 0 0 / 0.14); }
-:root[data-scheme="light"] .fill { background: rgb(0 0 0 / 0.72); }
-:root[data-scheme="light"] .btn:hover { background: rgb(0 0 0 / 0.08); }
-:root[data-scheme="light"] .btn:focus-visible { outline-color: rgb(0 0 0 / 0.6); }
-:root[data-scheme="light"] .art { background: rgb(0 0 0 / 0.06); color: rgb(0 0 0 / 0.35); }
-:root[data-scheme="light"] .tools { background: rgb(255 255 255 / 0.6); }
+/* 浅色主题（菜单页跟随 Deskmate 浅色主题；桌面大窗口保持参考图二的深色卡片质感） */
+:root[data-scheme="light"]:not([data-desktop="1"]) body { --on: #111; --off: rgb(0 0 0 / 0.35); background: #f4f4f6; color: #111; }
+:root[data-scheme="light"]:not([data-desktop="1"]) .bg::after { background: rgb(255 255 255 / 0.62); }
+:root[data-scheme="light"]:not([data-desktop="1"]) .line:not(.now) .w { color: #111; }
+:root[data-scheme="light"]:not([data-desktop="1"]) .line .main { --off: rgb(0 0 0 / 0.38); }
+:root[data-scheme="light"]:not([data-desktop="1"]) .sub,
+:root[data-scheme="light"]:not([data-desktop="1"]) .times,
+:root[data-scheme="light"]:not([data-desktop="1"]) .hint { color: rgb(0 0 0 / 0.62); }
+:root[data-scheme="light"]:not([data-desktop="1"]) .bar { background: rgb(0 0 0 / 0.14); }
+:root[data-scheme="light"]:not([data-desktop="1"]) .fill { background: rgb(0 0 0 / 0.72); }
+:root[data-scheme="light"]:not([data-desktop="1"]) .btn:hover { background: rgb(0 0 0 / 0.08); }
+:root[data-scheme="light"]:not([data-desktop="1"]) .btn:focus-visible { outline-color: rgb(0 0 0 / 0.6); }
+:root[data-scheme="light"]:not([data-desktop="1"]) .art { background: rgb(0 0 0 / 0.06); color: rgb(0 0 0 / 0.35); }
+:root[data-scheme="light"]:not([data-desktop="1"]) .tools { background: rgb(255 255 255 / 0.6); box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.08); }

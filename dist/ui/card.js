@@ -29,12 +29,32 @@ const offset = el("div", "pill");
 offset.append(el("span", "label", t().offset), iconButton("minus", t().earlier, () => void s.nudge(-100)), offsetText, iconButton("plus", t().later, () => void s.nudge(100)));
 const controls = el("footer", "controls");
 controls.append(play, offset);
+const progressFill = el("div", "progress-fill");
+const progress = el("div", "progress");
+progress.append(progressFill);
 const card = el("main", "card");
-card.append(head, lines, controls);
+card.append(head, lines, controls, progress);
 document.body.append(card);
 let lastArt;
 let shown = { lyrics: null, index: -2 };
 let painter;
+let barAnim;
+/** 底边进度条交给 Web Animations 线性推 scaleX，暂停或播完时不空转 rAF */
+function syncProgress() {
+    barAnim?.cancel();
+    barAnim = undefined;
+    const np = s.np;
+    const dur = np?.durationMs ?? 0;
+    if (!np || dur <= 0) {
+        progressFill.style.transform = "scaleX(0)";
+        return;
+    }
+    const p = Math.min(1, Math.max(0, s.ctx.media.positionAt(np) / dur));
+    progressFill.style.transform = `scaleX(${p})`;
+    if (!np.playing || np.rate <= 0 || p >= 1)
+        return;
+    barAnim = progressFill.animate([{ transform: `scaleX(${p})` }, { transform: "scaleX(1)" }], { duration: (dur * (1 - p)) / np.rate, easing: "linear", fill: "forwards" });
+}
 async function swapArt(src) {
     if (src) {
         const img = new Image();
@@ -63,6 +83,7 @@ function render() {
     const sec = s.extraMs / 1000;
     offsetText.textContent = `${sec > 0 ? "+" : ""}${sec.toFixed(1)}s`;
     shown = { lyrics: null, index: -2 };
+    syncProgress();
     kick();
 }
 // 换句时重画两行，新的一句淡入、略微上移（只动 opacity 和 transform）

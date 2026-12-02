@@ -45,13 +45,37 @@ offset.append(
 const controls = el("footer", "controls");
 controls.append(play, offset);
 
+const progressFill = el("div", "progress-fill");
+const progress = el("div", "progress");
+progress.append(progressFill);
+
 const card = el("main", "card");
-card.append(head, lines, controls);
+card.append(head, lines, controls, progress);
 document.body.append(card);
 
 let lastArt: string | undefined;
 let shown: { lyrics: unknown; index: number } = { lyrics: null, index: -2 };
 let painter: LinePainter | undefined;
+let barAnim: Animation | undefined;
+
+/** 底边进度条交给 Web Animations 线性推 scaleX，暂停或播完时不空转 rAF */
+function syncProgress(): void {
+  barAnim?.cancel();
+  barAnim = undefined;
+  const np = s.np;
+  const dur = np?.durationMs ?? 0;
+  if (!np || dur <= 0) {
+    progressFill.style.transform = "scaleX(0)";
+    return;
+  }
+  const p = Math.min(1, Math.max(0, s.ctx.media.positionAt(np) / dur));
+  progressFill.style.transform = `scaleX(${p})`;
+  if (!np.playing || np.rate <= 0 || p >= 1) return;
+  barAnim = progressFill.animate(
+    [{ transform: `scaleX(${p})` }, { transform: "scaleX(1)" }],
+    { duration: (dur * (1 - p)) / np.rate, easing: "linear", fill: "forwards" },
+  );
+}
 
 async function swapArt(src: string | undefined): Promise<void> {
   if (src) {
@@ -81,6 +105,7 @@ function render(): void {
   const sec = s.extraMs / 1000;
   offsetText.textContent = `${sec > 0 ? "+" : ""}${sec.toFixed(1)}s`;
   shown = { lyrics: null, index: -2 };
+  syncProgress();
   kick();
 }
 
