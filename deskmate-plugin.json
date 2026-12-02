@@ -2,7 +2,7 @@
   "id": "lyrics",
   "name": "歌词",
   "description": "跟着正在播放的歌显示逐字歌词：菜单页、两行歌词组件、桌面歌词。歌词从网易云、QQ 音乐、LRCLIB 查，移植自开源的 Lyrimuse。",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "engines": { "deskmate": "^1.2" },
   "main": "dist/plugin/main.js",
   "ui": "dist/ui",

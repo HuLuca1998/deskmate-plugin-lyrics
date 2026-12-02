@@ -1,6 +1,6 @@
 {
   "name": "@deskmate-plugins/lyrics",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "private": true,
   "description": "Deskmate 歌词插件的数据层：从网易云、QQ 音乐、LRCLIB 查歌词，移植自 Yudaotor/lyrimuse",
   "type": "module",

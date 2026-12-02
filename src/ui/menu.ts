@@ -53,7 +53,6 @@ const tools = el("div", "tools");
 tools.append(
   locateBtn,
   iconButton("refresh", t().refresh, () => void s.track(true)),
-  iconButton("desktop", t().desktop, () => void s.ctx.desktop.open("card")),
 );
 
 const layout = el("main", "layout");

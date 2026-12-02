@@ -40,7 +40,7 @@ const lyricsBox = el("section", "lyrics");
 lyricsBox.append(scroll, hint);
 const locateBtn = iconButton("locate", t().locate, () => snapToLive(false));
 const tools = el("div", "tools");
-tools.append(locateBtn, iconButton("refresh", t().refresh, () => void s.track(true)), iconButton("desktop", t().desktop, () => void s.ctx.desktop.open("card")));
+tools.append(locateBtn, iconButton("refresh", t().refresh, () => void s.track(true)));
 const layout = el("main", "layout");
 layout.append(side, lyricsBox);
 document.body.append(bg, layout, tools);

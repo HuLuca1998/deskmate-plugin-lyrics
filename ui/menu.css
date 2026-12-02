@@ -83,14 +83,24 @@ body {
 
 .tools {
   position: fixed;
-  right: 16px;
+  right: 62px;
   bottom: 14px;
   display: flex;
   gap: 4px;
   padding: 4px;
   border-radius: 999px;
   background: rgb(255 255 255 / 0.12);
+  backdrop-filter: blur(18px);
   box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.18), 0 4px 14px rgb(0 0 0 / 0.18);
+  opacity: 0.25;
+  transform: scale(0.95);
+  transition: opacity var(--dur-2, 200ms) var(--ease-out-soft, cubic-bezier(0.22, 1, 0.36, 1)), transform var(--dur-2, 200ms) var(--ease-out-soft, cubic-bezier(0.22, 1, 0.36, 1));
+}
+.tools:hover,
+.tools:focus-within,
+.tools:has(.locate-active) {
+  opacity: 1;
+  transform: scale(1);
 }
 
 /* 桌面大窗口模式（stage.html，参考图二）：圆角卡片外框、深色毛玻璃渐变、细亮内描边 */
