@@ -80,7 +80,7 @@ export class Session {
       // 平时等后台查完；主人点了「重新找歌词」才自己查
       const lyrics = fresh
         ? await loadLyrics(this.ctx, np, this.settings.sources, { signal: ac.signal, fresh })
-        : await waitLyrics(this.ctx, np.trackKey, { signal: ac.signal });
+        : await waitLyrics(this.ctx, np, { signal: ac.signal });
       if (this.search !== ac) return;
       this.lyrics = lyrics;
       this.state = lyrics?.lines.length ? "ready" : "missing";

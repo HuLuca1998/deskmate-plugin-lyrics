@@ -33,6 +33,15 @@ export interface PluginContext {
     read(key: string): Promise<unknown>;
     write(key: string, value: unknown): Promise<void>;
   };
+  // 插件接口 1.3：独立隔离的可清理缓存（~/.deskmate/cache/plugins/lyrics/，上限 16MB）
+  cache?: {
+    get(): Promise<Record<string, unknown>>;
+    save(value: Record<string, unknown>): Promise<void>;
+    read(key: string): Promise<unknown>;
+    write(key: string, value: unknown): Promise<void>;
+    clear(): Promise<void>;
+    onCleared(fn: () => void): () => void;
+  };
   http: {
     fetch(
       url: string,
