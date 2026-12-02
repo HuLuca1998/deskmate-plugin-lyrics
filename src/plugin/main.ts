@@ -23,6 +23,28 @@ export async function activate(ctx: PluginContext): Promise<void> {
   let extra = 0;
   let lastIndex: number | undefined;
   let search: AbortController | undefined;
+  let lookingUp = false;
+  let lastPetKey = "";
+
+  const syncPet = (): void => {
+    if (!ctx.pet) return;
+    if (!np || !np.playing) {
+      if (lastPetKey === "off") return;
+      lastPetKey = "off";
+      void ctx.pet.setActivity(null).catch(() => {});
+      return;
+    }
+    const nextKey = lookingUp ? "working" : "vibing";
+    if (nextKey === lastPetKey) return;
+    lastPetKey = nextKey;
+    if (lookingUp) {
+      void ctx.pet.setActivity({ event: "lyrics-lookup", state: "working", posture: "roam" }).catch(() => {});
+    } else {
+      void ctx.pet
+        .setActivity({ event: "music", state: "vibing", posture: "perch", tempo: "normal" })
+        .catch(() => {});
+    }
+  };
 
   const offset = (): number => settings.offsetMs + extra;
 
@@ -66,12 +88,17 @@ export async function activate(ctx: PluginContext): Promise<void> {
     void ctx.widgets.update(WIDGET_TRANSPARENT, { ...base, transparent: true });
   };
 
-  const onTrack = async (next: NowPlaying | null): Promise<void> => {
+  const onTrack = async (next: NowPlaying | null, switched: boolean): Promise<void> => {
     search?.abort();
     lyrics = null;
     lastIndex = undefined;
     np = next;
+    lookingUp = Boolean(next);
     push(true);
+    if (switched && next?.playing) {
+      void ctx.pet?.react({ event: "track-change", kind: "hop", mood: "info", durationMs: 1400 }).catch(() => {});
+    }
+    syncPet();
     if (!next) return;
     const ac = new AbortController();
     search = ac;
@@ -80,23 +107,39 @@ export async function activate(ctx: PluginContext): Promise<void> {
       const got = await loadLyrics(ctx, next, settings.sources, { signal: ac.signal });
       if (search !== ac) return;
       lyrics = got;
+      if (switched && next.playing) {
+        if (got?.wordByWord) {
+          void ctx.pet
+            ?.react({ event: "lyrics-lookup", kind: "celebrate", mood: "ok", durationMs: 1800 })
+            .catch(() => {});
+        } else if (!got) {
+          void ctx.pet
+            ?.react({ event: "lyrics-lookup", kind: "curious", mood: "warn", durationMs: 2000 })
+            .catch(() => {});
+        }
+      }
     } catch {
       // 查不到、取消了：这首就只显示歌名
     }
-    if (search === ac) push(true);
+    if (search === ac) {
+      lookingUp = false;
+      push(true);
+      syncPet();
+    }
   };
 
   ctx.media.onChange((next) => {
-    if ((next?.trackKey ?? null) !== (np?.trackKey ?? null)) void onTrack(next);
+    if ((next?.trackKey ?? null) !== (np?.trackKey ?? null)) void onTrack(next, np !== null);
     else {
       np = next;
       push(true);
+      syncPet();
     }
   });
   ctx.settings.onChange((values) => {
     const before = settings.sources.join();
     settings = readSettings(values);
-    if (settings.sources.join() !== before) void onTrack(np);
+    if (settings.sources.join() !== before) void onTrack(np, false);
     else push(true);
   });
   setInterval(() => push(false), TICK_MS);
@@ -104,5 +147,5 @@ export async function activate(ctx: PluginContext): Promise<void> {
   setInterval(() => {
     if (np) void trackOffset(ctx, np.trackKey).then((v) => (extra = v));
   }, OFFSET_POLL_MS);
-  await onTrack(await ctx.media.now().catch(() => null));
+  await onTrack(await ctx.media.now().catch(() => null), false);
 }

@@ -48,6 +48,26 @@ export interface PluginContext {
     positionAt(np: NowPlaying, nowMs?: number): number;
   };
   desktop: { open(card: string): Promise<void>; close(card: string): Promise<void> };
+  pet?: {
+    setActivity(
+      activity: {
+        event?: string;
+        state: "vibing" | "working" | "waiting" | "sleeping" | "error";
+        posture?: "roam" | "perch";
+        tempo?: "slow" | "normal" | "fast";
+        bubble?: string;
+        action?: { type: "openPanel" | "openDesktop"; target: string };
+      } | null,
+    ): Promise<void>;
+    react(reaction: {
+      event?: string;
+      kind: "notify" | "celebrate" | "hop" | "wave" | "curious" | "error";
+      mood?: "info" | "ok" | "warn" | "danger";
+      bubble?: string;
+      durationMs?: number;
+      action?: { type: "openPanel" | "openDesktop"; target: string };
+    }): Promise<void>;
+  };
   theme(): Theme | undefined;
   onTheme(fn: (theme: Theme) => void): () => void;
 }
