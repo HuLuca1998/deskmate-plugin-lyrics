@@ -5,13 +5,12 @@ import { readSettings } from "./settings.ts";
 import { creditCount, lineIndexAt, previousLine, secondLine } from "./timeline.ts";
 
 // 歌词插件的后台（Deskmate 的沙箱宿主页面加载它，调 activate）：
-// 跟着正在播放换歌就查歌词，每换一句交一次「两行歌词」「透明歌词」「播放与歌词」三个组件的内容。
+// 跟着正在播放换歌就查歌词，每换一句交一次「音乐与歌词」（带播控，按尺寸自适应变形）和「透明歌词」（纯透明无控制）两个组件的内容。
 // 逐字填色由 Deskmate 的界面层按进度自己画（adr-010 §4），这里不每帧推。
 
-const WIDGET_CARD = "two-lines";
+const WIDGET_PLAYER = "two-lines";
 const WIDGET_TRANSPARENT = "transparent-lyrics";
-const WIDGET_PLAYER = "music-lyrics";
-const ALL_WIDGETS = [WIDGET_CARD, WIDGET_TRANSPARENT, WIDGET_PLAYER] as const;
+const ALL_WIDGETS = [WIDGET_PLAYER, WIDGET_TRANSPARENT] as const;
 // 多久看一次换没换句：一句歌词至少一两秒，250ms 够及时，又不费
 const TICK_MS = 250;
 const OFFSET_POLL_MS = 3_000;
@@ -63,9 +62,8 @@ export async function activate(ctx: PluginContext): Promise<void> {
       atMs: now,
       rate: np.rate,
     };
-    void ctx.widgets.update(WIDGET_CARD, base);
-    void ctx.widgets.update(WIDGET_TRANSPARENT, { ...base, transparent: true });
     void ctx.widgets.update(WIDGET_PLAYER, { ...base, controls: true });
+    void ctx.widgets.update(WIDGET_TRANSPARENT, { ...base, transparent: true });
   };
 
   const onTrack = async (next: NowPlaying | null): Promise<void> => {
