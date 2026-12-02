@@ -17,7 +17,8 @@ body {
 .layout {
   position: relative;
   display: grid;
-  grid-template-columns: minmax(200px, 300px) 1fr;
+  grid-template-columns: minmax(200px, 300px) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
   gap: clamp(24px, 6vw, 72px);
   align-items: center;
   height: 100%;
@@ -39,8 +40,8 @@ body {
 .controls .btn.big { width: 44px; height: 44px; }
 .controls .btn.big svg { width: 28px; height: 28px; }
 
-.lyrics { position: relative; height: 100%; overflow: hidden; mask-image: linear-gradient(transparent, #000 14%, #000 80%, transparent); }
-.scroll { display: flex; flex-direction: column; gap: 18px; padding: 40% 0; transition: transform var(--m-move) var(--m-ease); will-change: transform; }
+.lyrics { position: relative; height: 100%; min-height: 0; overflow: hidden; mask-image: linear-gradient(transparent, #000 14%, #000 86%, transparent); }
+.scroll { position: relative; display: flex; flex-direction: column; gap: 18px; padding: 50vh 0; transition: transform var(--m-move) var(--m-ease); will-change: transform; }
 /* 当前句原大、全亮；别的句缩小、变暗，离得远的再糊一点。缩放和亮度只动 transform、opacity；
    糊只在换句时按距离换一次 class，不做过渡（filter 过渡每帧都要重画整句） */
 .line {

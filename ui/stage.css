@@ -43,7 +43,8 @@ html, body { background: transparent; }
   position: relative;
   z-index: 1;
   display: grid;
-  grid-template-columns: 224px 1fr;
+  grid-template-columns: 224px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
   gap: 28px;
   align-items: center;
   height: 100%;
@@ -90,16 +91,17 @@ html, body { background: transparent; }
 .controls .btn.big:hover { background: rgb(255 255 255 / 0.22); }
 .controls .btn.big svg { width: 22px; height: 22px; }
 
-/* 右栏：可交互景深滚动歌词舞台 + 极细右侧滚动指示轨 */
-.lyrics-wrap { position: relative; height: 100%; min-width: 0; }
+/* 右栏：可交互景深滚动歌词舞台 + 极细右侧滚动指示轨；min-height:0 防止把网格行撑爆 */
+.lyrics-wrap { position: relative; height: 100%; min-width: 0; min-height: 0; overflow: hidden; }
 .lyrics {
   position: relative;
   height: 100%;
   overflow: hidden;
   padding-right: 16px;
-  mask-image: linear-gradient(transparent, #000 13%, #000 84%, transparent);
+  mask-image: linear-gradient(transparent, #000 14%, #000 86%, transparent);
 }
-.scroll { display: flex; flex-direction: column; gap: 15px; padding: 38% 0; transition: transform var(--m-move) var(--m-ease); will-change: transform; }
+/* 用 50vh 而不是百分比（百分比按宽度算），保证第一句和最后一句都能停在垂直正中 50% */
+.scroll { position: relative; display: flex; flex-direction: column; gap: 15px; padding: 50vh 0; transition: transform var(--m-move) var(--m-ease); will-change: transform; }
 
 .line {
   font-size: clamp(19px, 2.7vw, 25px);

@@ -118,10 +118,14 @@ function place(y, instant) {
     updateRail(y);
 }
 function center(i) {
-    const target = lineEls[i] ?? lineEls[0];
+    const lines = s.lyrics?.lines ?? [];
+    const credits = synced ? creditCount(lines) : 0;
+    // 前奏还没唱到第一句真歌词时，先对准第一句真歌词，避免停在模糊署名行
+    const focus = i < credits ? (credits < lineEls.length ? credits : 0) : i;
+    const target = lineEls[focus] ?? lineEls[0];
     if (!target || !synced)
         return;
-    baseY = Math.max(0, target.offsetTop + target.offsetHeight / 2 - lyricsBox.clientHeight * 0.38);
+    baseY = Math.max(0, target.offsetTop + target.offsetHeight / 2 - lyricsBox.clientHeight * 0.5);
     place(baseY + browseY, jump);
     jump = false;
 }
@@ -283,7 +287,9 @@ const kick = frameLoop(() => {
         const i = lineIndexAt(s.lyrics.lines, pos);
         if (i !== current) {
             painter?.reset();
-            mark(current, i);
+            const credits = creditCount(s.lyrics.lines);
+            const focus = i < credits ? (credits < lineEls.length ? credits : 0) : i;
+            mark(current, i < credits ? focus - 1 : i);
             current = i;
             const line = s.lyrics.lines[i];
             const box = lineEls[i];

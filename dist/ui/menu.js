@@ -196,12 +196,15 @@ function place(y, instant) {
         scroll.style.transform = `translateY(${-y}px)`;
     }
 }
-// 把第 i 句挪到偏上的位置（38% 高处），只动 transform
+// 把当前句挪到垂直正中（50% 高处），只动 transform；前奏期先对准第一句真歌词
 function center(i) {
-    const target = lineEls[i] ?? lineEls[0];
+    const lines = s.lyrics?.lines ?? [];
+    const credits = synced ? creditCount(lines) : 0;
+    const focus = i < credits ? (credits < lineEls.length ? credits : 0) : i;
+    const target = lineEls[focus] ?? lineEls[0];
     if (!target || !synced)
         return;
-    baseY = Math.max(0, target.offsetTop + target.offsetHeight / 2 - lyricsBox.clientHeight * 0.38);
+    baseY = Math.max(0, target.offsetTop + target.offsetHeight / 2 - lyricsBox.clientHeight * 0.5);
     place(baseY + browseY, jump);
     jump = false;
 }
@@ -251,7 +254,9 @@ const kick = frameLoop(() => {
         const i = lineIndexAt(s.lyrics.lines, pos);
         if (i !== current) {
             painter?.reset();
-            mark(current, i);
+            const credits = creditCount(s.lyrics.lines);
+            const focus = i < credits ? (credits < lineEls.length ? credits : 0) : i;
+            mark(current, i < credits ? focus - 1 : i);
             current = i;
             const line = s.lyrics.lines[i];
             const box = lineEls[i];
