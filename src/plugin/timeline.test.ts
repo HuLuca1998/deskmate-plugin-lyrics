@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { LyricLine } from "../model.ts";
-import { clock, creditCount, lineIndexAt, secondLine, wordProgress } from "./timeline.ts";
+import { clock, creditCount, lineIndexAt, previousLine, secondLine, wordProgress } from "./timeline.ts";
 
 const lines: LyricLine[] = [
   { startMs: 1000, endMs: 3000, text: "第一句", translation: "first" },
@@ -33,6 +33,12 @@ test("第二行：要译文有译文就放译文，没有就放下一句，跳�
   assert.equal(secondLine(lines, 0, "next"), "第三句", "空行跳过");
   assert.equal(secondLine(lines, 2, "translation"), undefined, "最后一句后面没有了");
   assert.equal(secondLine(lines, -1, "next"), "第一句", "还没开始时放第一句");
+});
+
+test("上一句：跳过空行与署名行，第一句之前没有上一句", () => {
+  assert.equal(previousLine(lines, 2, 0), "第一句", "跳过空行");
+  assert.equal(previousLine(lines, 0, 0), undefined);
+  assert.equal(previousLine(lines, 2, 1), undefined, "署名行不算上一句");
 });
 
 test("时间写成 m:ss", () => {

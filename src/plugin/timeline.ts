@@ -43,6 +43,15 @@ export function secondLine(
   return undefined;
 }
 
+// 当前句之前的上一句非空歌词（跳过署名行），供 6×3 / 8×3 三行歌词舞台作淡化上下文。
+export function previousLine(lines: readonly LyricLine[], index: number, credits: number): string | undefined {
+  for (let i = Math.min(index - 1, lines.length - 1); i >= credits; i--) {
+    const text = lines[i]?.text.trim();
+    if (text) return text;
+  }
+  return undefined;
+}
+
 // 署名行：QQ、网易云的歌词开头常带「词：某某」「编曲：某某」这类行，它们不是歌词。
 // 认法：冒号前是一个不太长、不带空格的名头，冒号后有内容。只在第一句真歌词之前认，免得误伤歌词里的冒号。
 const CREDIT = /^[^\s：:]{1,10}\s*[：:]\s*\S/;
