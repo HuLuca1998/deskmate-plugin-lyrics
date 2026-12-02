@@ -9,15 +9,15 @@ html, body { background: transparent; }
   inset: 0;
   display: flex;
   flex-direction: column;
-  /* 和 Deskmate 画的悬停外框同一个圆角（主题消息带来 --tile-radius） */
-  border-radius: var(--tile-radius, 18px);
-  padding: 24px 22px 16px;
+  /* 和 Deskmate 画的悬停外框同一个圆角（主题消息带来 --tile-radius），极限紧凑零浪费 */
+  border-radius: var(--tile-radius, 22px);
+  padding: 16px 18px 14px;
   background:
     radial-gradient(120% 95% at 15% 10%, rgb(255 255 255 / 0.14), transparent 55%),
     radial-gradient(95% 85% at 88% 92%, rgb(255 255 255 / 0.08), transparent 60%),
     linear-gradient(145deg, var(--c1), var(--c2));
-  /* 窗口没有系统阴影：一圈细腻内描边，放在深浅桌面上都看得出边 */
-  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.16);
+  /* 液态玻璃通透内描边与顶缘高光 */
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.18), inset 0 1px 0 rgb(255 255 255 / 0.26);
   overflow: hidden;
 }
 .head { display: flex; align-items: center; justify-content: center; gap: 10px; min-width: 0; }

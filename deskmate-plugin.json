@@ -2,7 +2,7 @@
   "id": "lyrics",
   "name": "歌词",
   "description": "跟着正在播放的歌显示逐字歌词：菜单页、两行歌词组件、桌面歌词。歌词从网易云、QQ 音乐、LRCLIB 查，移植自开源的 Lyrimuse。",
-  "version": "0.2.6",
+  "version": "0.2.7",
   "engines": { "deskmate": "^1.1" },
   "main": "dist/plugin/main.js",
   "ui": "dist/ui",
@@ -37,9 +37,9 @@
         "id": "card",
         "title": "桌面歌词",
         "page": "card.html",
-        "width": 440,
-        "height": 244,
-        "expanded": { "width": 820, "height": 500, "page": "stage.html" }
+        "width": 420,
+        "height": 210,
+        "expanded": { "width": 760, "height": 440, "page": "stage.html" }
       }
     ],
     "settings": {

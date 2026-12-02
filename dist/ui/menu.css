@@ -66,6 +66,12 @@ body {
 /* 开头的署名行（词：某某）：小一号、灰，不参与糊 */
 .line.credit { font-size: 14px; font-weight: 500; opacity: 0.45; transform: none; filter: none; }
 .line.far { opacity: 0.22; filter: blur(1.2px); }
+.line:not(.credit) { cursor: pointer; border-radius: 10px; }
+.line:not(.credit):hover { opacity: 0.92; filter: none; }
+.lyrics[data-browsing="1"] .line:not(.credit) { opacity: 0.68; filter: none; transform: scale(0.95); }
+.lyrics[data-browsing="1"] .line.now { opacity: 1; transform: none; }
+.btn.locate-active { background: rgb(255 255 255 / 0.9); color: #111; }
+:root[data-scheme="light"] .btn.locate-active { background: #111; color: #fff; }
 .line .tr { font-size: 0.6em; font-weight: 500; margin-top: 4px; opacity: 0.75; }
 .hint { position: absolute; inset: 0; display: grid; place-items: center; font-size: 15px; color: rgb(255 255 255 / 0.7); text-align: center; }
 .hint:empty { display: none; }

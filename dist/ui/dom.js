@@ -68,6 +68,8 @@ const PATHS = {
     minus: "M6 12h12",
     note: "M9 18V5l11-2v13M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0Zm11-2a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z",
     plus: "M6 12h12M12 6v12",
+    locate: "M12 2v3M12 19v3M2 12h3M19 12h3M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10Zm0 3a2 2 0 1 1 0 4 2 2 0 0 1 0-4Z",
+    translate: "M4 6h9M8.5 4v2M6 6c0 4 2.5 7 6 8.5M11 6c-.5 3.5-3 6.5-6.5 8M14 19l3.5-9 3.5 9M15.2 16h4.6",
 };
 const FILLED = new Set(["play", "pause", "next", "prev"]);
 export function icon(name) {
@@ -114,6 +116,9 @@ const TEXT = {
         earlier: "歌词提前 0.1 秒",
         later: "歌词推后 0.1 秒",
         offset: "歌词",
+        locate: "回到当前实时歌词",
+        toggleTr: "显示或隐藏译文",
+        seekLine: "点这句跳转播放",
     },
     en: {
         idle: "Nothing is playing",
@@ -129,6 +134,9 @@ const TEXT = {
         earlier: "Show lyrics 0.1 s earlier",
         later: "Show lyrics 0.1 s later",
         offset: "Lyrics",
+        locate: "Jump back to live lyric",
+        toggleTr: "Toggle translation",
+        seekLine: "Click to jump here",
     },
 };
 export function texts(locale) {

@@ -1,0 +1,204 @@
+/* 桌面歌词专属大窗口 UI 套件（独立于菜单页，参照 Lyrimuse 桌面大窗口）：
+   液态玻璃圆角外壳、左紧凑封面播控、右景深滚动逐字歌词 + 细进度轨、底右悬浮玻璃胶囊套件 */
+html, body { background: transparent; }
+
+.stage {
+  --c1: rgb(52 66 138);
+  --c2: rgb(36 44 74);
+  --on: #fff;
+  --off: rgb(255 255 255 / 0.44);
+  position: fixed;
+  inset: 0;
+  border-radius: var(--tile-radius, 24px);
+  overflow: hidden;
+  background: linear-gradient(145deg, var(--c1), var(--c2));
+  box-shadow:
+    inset 0 0 0 1px rgb(255 255 255 / 0.18),
+    inset 0 1px 0 rgb(255 255 255 / 0.28);
+}
+
+.bg-art {
+  position: absolute;
+  inset: -24%;
+  width: 148%;
+  height: 148%;
+  object-fit: cover;
+  filter: blur(68px) saturate(1.45);
+  opacity: 0;
+  transition: opacity var(--m-move) var(--m-ease);
+  pointer-events: none;
+}
+.has-art .bg-art { opacity: 0.88; }
+.bg-art.swap, .art-img.swap { opacity: 0; }
+.bg-scrim {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(120% 90% at 15% 8%, rgb(255 255 255 / 0.12), transparent 55%),
+    rgb(10 12 18 / 0.44);
+  pointer-events: none;
+}
+
+.layout {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: 224px 1fr;
+  gap: 28px;
+  align-items: center;
+  height: 100%;
+  padding: 28px 24px 26px 28px;
+}
+
+/* 左栏：紧凑桌面播放器 */
+.side { display: flex; flex-direction: column; gap: 9px; min-width: 0; }
+.art {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  aspect-ratio: 1;
+  border-radius: 16px;
+  overflow: hidden;
+  background: rgb(255 255 255 / 0.1);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.16), 0 16px 36px rgb(0 0 0 / 0.36);
+  color: rgb(255 255 255 / 0.4);
+}
+.art > svg { width: 28%; height: 28%; }
+.art-img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; transition: opacity var(--m-swap) var(--m-ease); }
+.art-img:not([src]), .art-img[src=""] { visibility: hidden; }
+
+.meta { display: flex; flex-direction: column; gap: 2px; min-width: 0; margin-top: 2px; }
+.title { font-size: 14.5px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sub { font-size: 11.5px; color: rgb(255 255 255 / 0.68); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.bar {
+  position: relative;
+  height: 5px;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 0.22);
+  overflow: hidden;
+  cursor: pointer;
+  margin-top: 4px;
+}
+.fill { height: 100%; background: rgb(255 255 255 / 0.9); border-radius: inherit; transform-origin: left; transform: scaleX(0); }
+.times { display: flex; justify-content: space-between; font-size: 11px; color: rgb(255 255 255 / 0.68); font-variant-numeric: tabular-nums; margin-top: -3px; }
+
+.controls { display: flex; justify-content: center; align-items: center; gap: 18px; margin-top: 2px; }
+.controls .btn svg { width: 18px; height: 18px; }
+.controls .btn.big { width: 40px; height: 40px; background: rgb(255 255 255 / 0.14); box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.18); }
+.controls .btn.big:hover { background: rgb(255 255 255 / 0.22); }
+.controls .btn.big svg { width: 22px; height: 22px; }
+
+/* 右栏：可交互景深滚动歌词舞台 + 极细右侧滚动指示轨 */
+.lyrics-wrap { position: relative; height: 100%; min-width: 0; }
+.lyrics {
+  position: relative;
+  height: 100%;
+  overflow: hidden;
+  padding-right: 16px;
+  mask-image: linear-gradient(transparent, #000 13%, #000 84%, transparent);
+}
+.scroll { display: flex; flex-direction: column; gap: 15px; padding: 38% 0; transition: transform var(--m-move) var(--m-ease); will-change: transform; }
+
+.line {
+  font-size: clamp(19px, 2.7vw, 25px);
+  font-weight: 800;
+  line-height: 1.26;
+  letter-spacing: 0.01em;
+  opacity: 0.18;
+  filter: blur(2px);
+  transform: scale(0.9);
+  transform-origin: left center;
+  cursor: pointer;
+  border-radius: 10px;
+  padding: 2px 6px;
+  margin-left: -6px;
+  transition: opacity var(--m-swap) var(--m-ease), filter var(--m-swap) var(--m-ease), transform var(--m-move) var(--m-ease), background var(--m-swap) var(--m-ease);
+}
+.line:hover { background: rgb(255 255 255 / 0.08); opacity: 0.95 !important; filter: none !important; }
+.line .main { --off: rgb(255 255 255 / 0.48); }
+.line:not(.now) .w { --p: 0; color: #fff; background: none; }
+.line.now { opacity: 1; filter: none; transform: none; }
+.line.near { opacity: 0.38; filter: none; }
+.line.soon { opacity: 0.58; filter: none; }
+.line.far { opacity: 0.24; filter: blur(1px); }
+.line.credit { font-size: 13px; font-weight: 500; opacity: 0.45; transform: none; filter: none; cursor: default; }
+.line.credit:hover { background: none; }
+.line .tr { font-size: 0.62em; font-weight: 600; margin-top: 3px; opacity: 0.78; }
+body[data-hide-tr="1"] .line .tr { display: none; }
+
+/* 滚轮浏览态：全部行瞬间清晰可读，方便点选跳转或一键回到当前句 */
+.lyrics[data-browsing="1"] .line:not(.credit) { opacity: 0.66; filter: none; transform: scale(0.96); }
+.lyrics[data-browsing="1"] .line.now { opacity: 1; transform: none; }
+
+/* 纯文本兜底 */
+.lyrics.plain { overflow-y: auto; mask-image: none; scrollbar-width: thin; }
+.lyrics.plain .scroll { padding: 20px 0 56px; transform: none; transition: none; }
+.lyrics.plain .line { opacity: 0.9; transform: none; filter: none; font-size: 18px; font-weight: 600; cursor: default; }
+
+.hint { position: absolute; inset: 0; display: grid; place-items: center; font-size: 14px; color: rgb(255 255 255 / 0.72); text-align: center; }
+.hint:empty { display: none; }
+
+/* 右侧极细滚轨指示器（对照 Lyrimuse 图二） */
+.rail {
+  position: absolute;
+  top: 14%;
+  right: 2px;
+  bottom: 18%;
+  width: 3px;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 0.14);
+  pointer-events: none;
+  opacity: 0.55;
+  transition: opacity var(--m-swap) var(--m-ease);
+}
+.stage:hover .rail, .lyrics-wrap[data-browsing="1"] .rail { opacity: 1; }
+.rail-thumb {
+  width: 100%;
+  height: 36px;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 0.72);
+  will-change: transform;
+}
+
+/* 桌面专属悬浮玻璃胶囊套件（底右：回到当前句、偏移、刷新、译文开关） */
+.dock {
+  position: absolute;
+  right: 14px;
+  bottom: 12px;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  opacity: 0;
+  transform: translateY(4px);
+  transition: opacity var(--m-swap) var(--m-ease), transform var(--m-swap) var(--m-ease);
+  pointer-events: none;
+}
+.stage:hover .dock, .dock:focus-within, body[data-browsing="1"] .dock {
+  opacity: 1;
+  transform: none;
+  pointer-events: auto;
+}
+.pill {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px 6px;
+  border-radius: 999px;
+  background: rgb(20 22 30 / 0.42);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.22), 0 6px 18px rgb(0 0 0 / 0.28);
+}
+.pill .btn { width: 28px; height: 28px; }
+.pill .btn svg { width: 14px; height: 14px; }
+.offset { font-size: 11px; min-width: 36px; text-align: center; font-variant-numeric: tabular-nums; color: rgb(255 255 255 / 0.88); }
+
+/* 滚离实时歌词时，「回到当前句」按钮高亮提示，一点即归位 */
+.btn.locate-active {
+  background: rgb(255 255 255 / 0.92);
+  color: #111;
+  box-shadow: 0 2px 10px rgb(255 255 255 / 0.35);
+}
+.btn.locate-active:hover { background: #fff; }
+.btn.tr-off { opacity: 0.45; }

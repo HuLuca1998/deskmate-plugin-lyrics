@@ -38,8 +38,9 @@ const scroll = el("div", "scroll");
 const hint = el("div", "hint");
 const lyricsBox = el("section", "lyrics");
 lyricsBox.append(scroll, hint);
+const locateBtn = iconButton("locate", t().locate, () => snapToLive(false));
 const tools = el("div", "tools");
-tools.append(iconButton("refresh", t().refresh, () => void s.track(true)), iconButton("desktop", t().desktop, () => void s.ctx.desktop.open("card")));
+tools.append(locateBtn, iconButton("refresh", t().refresh, () => void s.track(true)), iconButton("desktop", t().desktop, () => void s.ctx.desktop.open("card")));
 const layout = el("main", "layout");
 layout.append(side, lyricsBox);
 document.body.append(bg, layout, tools);
@@ -59,11 +60,30 @@ let lastArt;
 let synced = false;
 // 刚换了歌词（或刚打开、改了大小）时直接跳到位：不然会从第一句一路滑过去
 let jump = true;
-// 滚轮翻看：翻过的距离和停手后多久回到当前句
+// 滚轮翻看：翻过的距离与独立定时器（暂停态也能保证 3.5 秒自动归位）
 let browseY = 0;
-let browseUntil = 0;
 let baseY = 0;
-const BROWSE_MS = 4_000;
+let snapTimer;
+const BROWSE_MS = 3_500;
+function setBrowsing(on) {
+    if (on)
+        lyricsBox.dataset.browsing = "1";
+    else
+        delete lyricsBox.dataset.browsing;
+    locateBtn.classList.toggle("locate-active", on);
+}
+function snapToLive(instant) {
+    clearTimeout(snapTimer);
+    snapTimer = undefined;
+    browseY = 0;
+    setBrowsing(false);
+    jump = instant;
+    if (synced && s.lyrics) {
+        const i = lineIndexAt(s.lyrics.lines, s.position());
+        center(i >= 0 ? i : 0);
+    }
+    kick();
+}
 // 换封面：先在后台解码好再换上，换的时候淡一下，免得闪（Fable 5.2 审查第 13 条）
 async function swapArt(src) {
     if (src) {
@@ -143,11 +163,24 @@ function render() {
         lyricsBox.classList.toggle("plain", !synced);
         const lines = s.lyrics?.lines ?? [];
         const credits = synced ? creditCount(lines) : 0;
-        lineEls = lines.map((line, k) => lineEl(line, k < credits ? "line credit" : "line"));
+        lineEls = lines.map((line, k) => {
+            const credit = k < credits;
+            const node = lineEl(line, credit ? "line credit" : "line");
+            if (synced && !credit) {
+                node.title = t().seekLine;
+                node.addEventListener("click", () => {
+                    void s.ctx.media.seek(Math.max(0, line.startMs - s.settings.offsetMs - s.extraMs));
+                    snapToLive(false);
+                });
+            }
+            return node;
+        });
         scroll.replaceChildren(...lineEls);
         scroll.style.transform = "";
         lyricsBox.scrollTop = 0;
+        clearTimeout(snapTimer);
         browseY = 0;
+        setBrowsing(false);
         jump = true;
     }
     kick();
@@ -188,16 +221,17 @@ function mark(from, to) {
         e.classList.toggle("far", d >= 2 && d < 4);
     }
 }
-// 滚轮翻看：有时间轴时按 transform 挪，停手 4 秒回到当前句；纯文本时是普通滚动，不拦
+// 滚轮翻看：清晰展示全部歌词，点定位钮立即归位，停手 3.5 秒独立定时器保底归位；纯文本不拦
 lyricsBox.addEventListener("wheel", (e) => {
     if (!synced)
         return;
     e.preventDefault();
     const max = Math.max(0, scroll.scrollHeight - lyricsBox.clientHeight);
     browseY = Math.max(-baseY, Math.min(max - baseY, browseY + e.deltaY));
-    browseUntil = performance.now() + BROWSE_MS;
+    setBrowsing(Math.abs(browseY) > 6);
     place(baseY + browseY, true);
-    kick();
+    clearTimeout(snapTimer);
+    snapTimer = setTimeout(() => snapToLive(false), BROWSE_MS);
 }, { passive: false });
 let lastSecond = -1;
 const kick = frameLoop(() => {
@@ -211,10 +245,6 @@ const kick = frameLoop(() => {
         lastSecond = sec;
         elapsed.textContent = clock(raw);
         total.textContent = d ? clock(d) : "";
-    }
-    if (browseY !== 0 && performance.now() > browseUntil) {
-        browseY = 0;
-        place(baseY, false);
     }
     if (synced && s.lyrics) {
         const pos = s.position();
@@ -230,13 +260,8 @@ const kick = frameLoop(() => {
         }
         painter?.paint(pos);
     }
-    // 翻看时逐帧（要等它回到当前句）；暂停了画完这一帧就停；
-    // 当前句有逐字才逐帧，没有就只在下一句开始、下一整秒时醒一次
-    if (browseY !== 0)
-        return true;
     if (!np.playing)
         return false;
-    // 播到头了（位置被总长封顶）而播放器还报着在放：不再醒，等它换歌或停（Fable 5.2 最后复查）
     if (d && raw >= d)
         return false;
     if (painter && current >= 0 && s.lyrics?.lines[current]?.words?.length)
