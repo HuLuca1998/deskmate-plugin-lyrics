@@ -10,7 +10,6 @@ import { creditCount, lineIndexAt, previousLine, secondLine } from "./timeline.t
 
 const WIDGET_PLAYER = "two-lines";
 const WIDGET_TRANSPARENT = "transparent-lyrics";
-const ALL_WIDGETS = [WIDGET_PLAYER, WIDGET_TRANSPARENT] as const;
 // 多久看一次换没换句：一句歌词至少一两秒，250ms 够及时，又不费
 const TICK_MS = 250;
 const OFFSET_POLL_MS = 3_000;
@@ -48,15 +47,26 @@ export async function activate(ctx: PluginContext): Promise<void> {
 
   const offset = (): number => settings.offsetMs + extra;
 
+  const emptyTransparent = (now: number) => ({
+    shape: "lyrics",
+    line: { text: "" },
+    positionMs: 0,
+    atMs: now,
+    rate: 0,
+    transparent: true,
+  });
+
   const push = (force: boolean): void => {
+    const now = Date.now();
     if (!np) {
       if (force || lastIndex !== undefined) {
-        for (const id of ALL_WIDGETS) void ctx.widgets.update(id, null);
+        void ctx.widgets.update(WIDGET_PLAYER, null);
+        // 透明歌词在未播放时推空文字透明态，自动完全隐藏（不落回不透明占位卡片）
+        void ctx.widgets.update(WIDGET_TRANSPARENT, emptyTransparent(now));
       }
       lastIndex = undefined;
       return;
     }
-    const now = Date.now();
     const pos = ctx.media.positionAt(np, now) + offset();
     const lines = lyrics?.synced ? lyrics.lines : [];
     const index = lineIndexAt(lines, pos);
@@ -85,7 +95,11 @@ export async function activate(ctx: PluginContext): Promise<void> {
       rate: np.rate,
     };
     void ctx.widgets.update(WIDGET_PLAYER, { ...base, controls: true });
-    void ctx.widgets.update(WIDGET_TRANSPARENT, { ...base, transparent: true });
+    // 暂停/未播放时透明歌词自动隐藏为空透明态
+    void ctx.widgets.update(
+      WIDGET_TRANSPARENT,
+      np.playing ? { ...base, transparent: true } : emptyTransparent(now),
+    );
   };
 
   const onTrack = async (next: NowPlaying | null, switched: boolean): Promise<void> => {
