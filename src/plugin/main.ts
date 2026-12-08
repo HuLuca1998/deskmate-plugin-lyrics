@@ -2,7 +2,7 @@ import type { Lyrics } from "../model.ts";
 import type { NowPlaying, PluginContext } from "./deskmate.ts";
 import { loadLyrics, trackOffset } from "./library.ts";
 import { readSettings } from "./settings.ts";
-import { creditCount, lineIndexAt, previousLine, secondLine } from "./timeline.ts";
+import { creditCount, lineIndexAt, msToNextLine, previousLine, secondLine } from "./timeline.ts";
 
 // 歌词插件的后台（Deskmate 的沙箱宿主页面加载它，调 activate）：
 // 跟着正在播放换歌就查歌词，每换一句交一次「音乐与歌词」（带播控，按尺寸自适应变形）和「透明歌词」（纯透明无控制）两个组件的内容。
@@ -10,20 +10,21 @@ import { creditCount, lineIndexAt, previousLine, secondLine } from "./timeline.t
 
 const WIDGET_PLAYER = "two-lines";
 const WIDGET_TRANSPARENT = "transparent-lyrics";
-// 多久看一次换没换句：一句歌词至少一两秒，250ms 够及时，又不费
-const TICK_MS = 250;
+const MAX_WAKE_MS = 5_000;
 const OFFSET_POLL_MS = 3_000;
 
 export async function activate(ctx: PluginContext): Promise<void> {
   let settings = readSettings(ctx.settings.get());
   let np: NowPlaying | null = null;
   let lyrics: Lyrics | null = null;
-  // 这一首单独调的偏移，叠在设置的整体偏移上；每换一句重读一次，桌面卡片上调了很快就跟上
+  // 这一首单独调的偏移，叠在设置的整体偏移上。
   let extra = 0;
   let lastIndex: number | undefined;
   let search: AbortController | undefined;
   let lookingUp = false;
   let lastPetKey = "";
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let disposed = false;
 
   const syncPet = (): void => {
     if (!ctx.pet) return;
@@ -57,6 +58,9 @@ export async function activate(ctx: PluginContext): Promise<void> {
   });
 
   const push = (force: boolean): void => {
+    clearTimeout(timer);
+    timer = undefined;
+    if (disposed) return;
     const now = Date.now();
     if (!np) {
       if (force || lastIndex !== undefined) {
@@ -69,6 +73,10 @@ export async function activate(ctx: PluginContext): Promise<void> {
     }
     const pos = ctx.media.positionAt(np, now) + offset();
     const lines = lyrics?.synced ? lyrics.lines : [];
+    if (np.playing && lines.length) {
+      const delay = msToNextLine(lines, pos, np.rate);
+      if (delay !== undefined) timer = setTimeout(() => push(false), Math.min(MAX_WAKE_MS, Math.ceil(delay) + 4));
+    }
     const index = lineIndexAt(lines, pos);
     if (!force && index === lastIndex) return;
     lastIndex = index;
@@ -103,10 +111,13 @@ export async function activate(ctx: PluginContext): Promise<void> {
   };
 
   const onTrack = async (next: NowPlaying | null, switched: boolean): Promise<void> => {
+    if (disposed) return;
     search?.abort();
+    search = undefined;
     lyrics = null;
     lastIndex = undefined;
     np = next;
+    extra = 0;
     lookingUp = Boolean(next);
     push(true);
     if (switched && next?.playing) {
@@ -117,9 +128,11 @@ export async function activate(ctx: PluginContext): Promise<void> {
     const ac = new AbortController();
     search = ac;
     try {
-      extra = await trackOffset(ctx, next.trackKey);
+      const initialOffset = await trackOffset(ctx, next.trackKey);
+      if (search !== ac || disposed) return;
+      extra = initialOffset;
       const got = await loadLyrics(ctx, next, settings.sources, { signal: ac.signal });
-      if (search !== ac) return;
+      if (search !== ac || disposed) return;
       lyrics = got;
       if (switched && next.playing) {
         if (got?.wordByWord) {
@@ -142,7 +155,7 @@ export async function activate(ctx: PluginContext): Promise<void> {
     }
   };
 
-  ctx.media.onChange((next) => {
+  const offMedia = ctx.media.onChange((next) => {
     if ((next?.trackKey ?? null) !== (np?.trackKey ?? null)) void onTrack(next, np !== null);
     else {
       np = next;
@@ -150,16 +163,42 @@ export async function activate(ctx: PluginContext): Promise<void> {
       syncPet();
     }
   });
-  ctx.settings.onChange((values) => {
+  const offSettings = ctx.settings.onChange((values) => {
     const before = settings.sources.join();
     settings = readSettings(values);
     if (settings.sources.join() !== before) void onTrack(np, false);
     else push(true);
   });
-  setInterval(() => push(false), TICK_MS);
-  // 桌面卡片上调了这首的偏移：隔几秒读一次，只读 offsets 这一个键（不拉回整份歌词缓存）
-  setInterval(() => {
-    if (np) void trackOffset(ctx, np.trackKey).then((v) => (extra = v));
-  }, OFFSET_POLL_MS);
+  const refreshOffset = async (): Promise<void> => {
+    const current = np;
+    if (!current || disposed) return;
+    try {
+      const value = await trackOffset(ctx, current.trackKey);
+      // 同一首歌暂停、拖进度时 np 会换成新对象：按歌认，不按对象认
+      if (np?.trackKey !== current.trackKey || disposed) return;
+      // 老宿主每 3 秒来一次：偏移没变就不重推组件
+      if (value === extra) return;
+      extra = value;
+      push(true);
+    } catch {
+      // 读取失败时留用当前偏移，下一次变化再试。
+    }
+  };
+  let offsetPoll: ReturnType<typeof setInterval> | undefined;
+  const offData = ctx.data.onChange
+    ? ctx.data.onChange((key) => {
+        if (key === "offsets" || key === null) void refreshOffset();
+      })
+    : undefined;
+  if (!ctx.data.onChange) offsetPoll = setInterval(() => void refreshOffset(), OFFSET_POLL_MS);
+  ctx.onDispose?.(() => {
+    disposed = true;
+    search?.abort();
+    clearTimeout(timer);
+    clearInterval(offsetPoll);
+    offMedia();
+    offSettings();
+    offData?.();
+  });
   await onTrack(await ctx.media.now().catch(() => null), false);
 }

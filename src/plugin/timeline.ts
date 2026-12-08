@@ -21,6 +21,13 @@ export function lineIndexAt(lines: readonly LyricLine[], posMs: number): number 
   return found;
 }
 
+// 下一句开始还差多少实际毫秒；同一时刻的行一起跳过，暂停或无效倍速不唤醒。
+export function msToNextLine(lines: readonly LyricLine[], posMs: number, rate: number): number | undefined {
+  if (!Number.isFinite(posMs) || !Number.isFinite(rate) || rate <= 0) return undefined;
+  const next = lines[lineIndexAt(lines, posMs) + 1];
+  return next ? (next.startMs - posMs) / rate : undefined;
+}
+
 // 一个字填到哪：0～1。还没唱到是 0，唱完是 1。
 export function wordProgress(word: { startMs: number; endMs: number }, posMs: number): number {
   if (posMs <= word.startMs) return 0;

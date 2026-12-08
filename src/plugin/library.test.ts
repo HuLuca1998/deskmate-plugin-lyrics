@@ -138,3 +138,77 @@ test("这一首的偏移存在 data.json，清空 ctx.cache 后偏移不受影�
   assert.equal(await trackOffset(ctx, "k"), 300);
   assert.equal(await cachedLyrics(ctx, "k"), undefined);
 });
+
+function eventCache() {
+  const { ctx, cacheStore } = fakeCtx();
+  const listeners = new Set<(key: string | null) => void>();
+  ctx.cache!.onChange = (fn) => {
+    listeners.add(fn);
+    return () => { listeners.delete(fn); };
+  };
+  return { ctx, cacheStore, listeners, emit: (key: string | null) => {
+    for (const fn of listeners) fn(key);
+  } };
+}
+
+const flush = async () => { for (let i = 0; i < 30; i++) await Promise.resolve(); };
+
+test("缓存事件：首次命中不等待，过滤无关键，支持两种槽位和整份替换，完成即退订", async () => {
+  for (const kind of ["song", "track", "replace", "miss", "initial"] as const) {
+    const { ctx, cacheStore, listeners, emit } = eventCache();
+    const track = makeTrack({ trackKey: "events" });
+    const slot = kind === "track" ? trackSlot(track.trackKey) : songSlot(track)!;
+    const value = kind === "miss" ? null : lyrics;
+    if (kind === "initial") cacheStore[slot] = { lyrics: value, at: Date.now() };
+    let settled = false;
+    const pending = waitLyrics(ctx, track, { timeoutMs: 200 }).then(v => { settled = true; return v; });
+    await flush();
+    if (kind !== "initial") {
+      cacheStore[slot] = { lyrics: value, at: Date.now() };
+      emit("lru");
+      await flush();
+      assert.equal(settled, false, "无关键不触发重读");
+      emit(kind === "replace" ? null : slot);
+    }
+    assert.deepEqual(await pending, value);
+    assert.equal(listeners.size, 0);
+  }
+});
+
+test("缓存事件：取消、预先取消、超时和读失败均结束等待并退订", async () => {
+  for (const mode of ["abort", "preabort", "timeout", "error"] as const) {
+    const { ctx, listeners } = eventCache();
+    const ac = new AbortController();
+    if (mode === "preabort") ac.abort();
+    if (mode === "error") ctx.cache!.read = async () => { throw new Error("read failed"); };
+    const pending = waitLyrics(ctx, "none", { signal: ac.signal, timeoutMs: 15 });
+    if (mode === "abort") ac.abort();
+    if (mode === "timeout") assert.equal(await pending, null);
+    else await assert.rejects(pending);
+    assert.equal(listeners.size, 0);
+  }
+});
+
+test("缓存事件：初读过程中有写入，完成初读后再次读取，不漏掉通知", async () => {
+  const { ctx, cacheStore, listeners, emit } = eventCache();
+  const slot = trackSlot("race");
+  const read = ctx.cache!.read;
+  let release: (() => void) | undefined;
+  let first = true;
+  ctx.cache!.read = async (key) => {
+    if (key === slot && first) {
+      first = false;
+      await new Promise<void>(resolve => { release = resolve; });
+      return null;
+    }
+    return read(key);
+  };
+  const pending = waitLyrics(ctx, "race", { timeoutMs: 200 });
+  await flush();
+  assert.ok(release);
+  cacheStore[slot] = { lyrics, at: Date.now() };
+  emit(slot);
+  release();
+  assert.deepEqual(await pending, lyrics);
+  assert.equal(listeners.size, 0);
+});

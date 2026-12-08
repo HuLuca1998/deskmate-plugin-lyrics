@@ -200,8 +200,63 @@ export async function loadLyrics(ctx, np, sources, opts = {}) {
     }
     return lyrics;
 }
-// 页面等后台查完：隔一会儿读一次缓存，最多等 timeoutMs；等不到回 null（显示「没找到」，主人可以点重新找）
+// 页面等后台查完：新宿主按缓存事件唤醒；旧宿主轮询。返回、超时、取消时释放订阅。
 export async function waitLyrics(ctx, keyOrRef, opts = {}) {
+    opts.signal?.throwIfAborted();
+    const cache = ctx.cache;
+    if (cache?.onChange) {
+        return new Promise((resolve, reject) => {
+            let done = false;
+            let reading = false;
+            let dirty = false;
+            let unsubscribe;
+            const finish = (value, error) => {
+                if (done)
+                    return;
+                done = true;
+                clearTimeout(timer);
+                unsubscribe?.();
+                opts.signal?.removeEventListener("abort", abort);
+                if (error !== undefined)
+                    reject(error);
+                else
+                    resolve(value);
+            };
+            const abort = () => finish(null, opts.signal?.reason);
+            const timer = setTimeout(() => finish(null), opts.timeoutMs ?? 20_000);
+            const read = async () => {
+                dirty = true;
+                if (reading || done)
+                    return;
+                reading = true;
+                try {
+                    while (dirty && !done) {
+                        dirty = false;
+                        const hit = await cachedLyrics(ctx, keyOrRef);
+                        if (hit !== undefined)
+                            finish(hit);
+                    }
+                }
+                catch (error) {
+                    finish(null, error);
+                }
+                finally {
+                    reading = false;
+                }
+            };
+            // 先订阅再读，避免首次读取期间的写入被漏掉。
+            const slots = candidateSlots(keyOrRef);
+            unsubscribe = cache.onChange((key) => {
+                if (key === null || slots.includes(key))
+                    void read();
+            });
+            opts.signal?.addEventListener("abort", abort, { once: true });
+            if (opts.signal?.aborted)
+                abort();
+            else
+                void read();
+        });
+    }
     const deadline = Date.now() + (opts.timeoutMs ?? 20_000);
     for (;;) {
         opts.signal?.throwIfAborted();

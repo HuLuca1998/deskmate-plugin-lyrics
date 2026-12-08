@@ -25,8 +25,14 @@ export interface Theme {
 
 export interface PluginContext {
   id: string;
+  ui?: {
+    visible(): boolean;
+    onVisibility(fn: (visible: boolean) => void): () => void;
+  };
+  onDispose?(fn: () => void | Promise<void>): () => void;
   settings: { get(): Values; onChange(fn: (values: Values) => void): () => void };
   data: {
+    onChange?(fn: (key: string | null) => void): () => void;
     get(): Promise<Record<string, unknown>>;
     save(value: Record<string, unknown>): Promise<void>;
     // 插件接口 1.1：只读、只改一个键，几处同时存也不会互相盖掉
@@ -35,6 +41,7 @@ export interface PluginContext {
   };
   // 插件接口 1.3：独立隔离的可清理缓存（~/.deskmate/cache/plugins/lyrics/，上限 16MB）
   cache?: {
+    onChange?(fn: (key: string | null) => void): () => void;
     get(): Promise<Record<string, unknown>>;
     save(value: Record<string, unknown>): Promise<void>;
     read(key: string): Promise<unknown>;

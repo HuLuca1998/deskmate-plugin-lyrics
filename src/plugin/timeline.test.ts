@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { LyricLine } from "../model.ts";
-import { clock, creditCount, lineIndexAt, previousLine, secondLine, wordProgress } from "./timeline.ts";
+import { clock, creditCount, lineIndexAt, msToNextLine, previousLine, secondLine, wordProgress } from "./timeline.ts";
 
 const lines: LyricLine[] = [
   { startMs: 1000, endMs: 3000, text: "第一句", translation: "first" },
@@ -54,4 +54,19 @@ test("署名行：只认开头那几行，歌词里带冒号的不算", () => {
   assert.equal(creditCount([mk("那天晚上我在路边听见他说：我爱你")]), 0, "冒号前太长的不算");
   assert.equal(creditCount([mk("Lyrics by: someone")]), 0, "冒号前带空格的不算");
   assert.equal(creditCount([]), 0);
+});
+
+test("下一句唤醒：起点前、正好起点、空行、倍速和末尾", () => {
+  assert.equal(msToNextLine(lines, 0, 1), 1000);
+  assert.equal(msToNextLine(lines, 1000, 1), 2000);
+  assert.equal(msToNextLine(lines, 2000, 2), 500);
+  assert.equal(msToNextLine(lines, 3000, 0.5), 4000);
+  assert.equal(msToNextLine(lines, 5000, 1), undefined);
+  assert.equal(msToNextLine([], 0, 1), undefined);
+  assert.equal(msToNextLine(lines, 0, 0), undefined);
+  assert.equal(msToNextLine(lines, 0, -1), undefined);
+  assert.equal(msToNextLine(lines, 0, NaN), undefined);
+  assert.equal(msToNextLine(lines, NaN, 1), undefined);
+  assert.equal(msToNextLine(lines, 0, Infinity), undefined);
+  assert.equal(msToNextLine([lines[0]!, lines[0]!, lines[2]!], 1000, 1), 4000);
 });

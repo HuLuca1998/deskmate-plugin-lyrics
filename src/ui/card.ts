@@ -161,7 +161,7 @@ const kick = frameLoop(() => {
   if (np.durationMs && raw >= np.durationMs) return false;
   if (painter && all[i]?.words?.length) return true;
   return nextWake(pos, all[i + 1]?.startMs, np.rate);
-});
+}, s.ctx.ui);
 
 s.onChange(render);
 s.ctx.onTheme(render);

@@ -306,7 +306,7 @@ const kick = frameLoop(() => {
         return true;
     const lines = synced ? (s.lyrics?.lines ?? []) : [];
     return nextWake(s.position(), lines[current + 1]?.startMs, np.rate);
-});
+}, s.ctx.ui);
 s.onChange(render);
 s.ctx.onTheme(render);
 window.addEventListener("resize", () => {
