@@ -1,5 +1,4 @@
-// Deskmate 交给插件的 ctx 里本插件用到的部分（Deskmate 仓库 server/src/plugins/sdk-runtime.ts 的 PluginContext）。
-// 插件仓库不依赖 Deskmate 仓库，这里抄一份；接口版本见 deskmate-plugin.json 的 engines.deskmate。
+// Deskmate 2.0 的上下文类型，按 runner.ts 和 page-sdk.ts 定义。
 
 export type Values = Record<string, boolean | number | string>;
 
@@ -23,75 +22,97 @@ export interface Theme {
   vars: Record<string, string>;
 }
 
-export interface PluginContext {
+type Unsubscribe = () => void;
+
+interface Store {
+  get(): Promise<Record<string, unknown>>;
+  save(value: Record<string, unknown>): Promise<void>;
+  read(key: string): Promise<unknown>;
+  write(key: string, value: unknown): Promise<void>;
+  onChange(fn: (key: string | null) => void): Unsubscribe;
+}
+
+interface SharedContext {
   id: string;
-  ui?: {
-    visible(): boolean;
-    onVisibility(fn: (visible: boolean) => void): () => void;
+  apiVersion: string;
+  settings: {
+    get(): Values;
+    set(key: string, value: Values[string]): Promise<Values>;
+    onChange(fn: (values: Values) => void): Unsubscribe;
   };
-  onDispose?(fn: () => void | Promise<void>): () => void;
-  settings: { get(): Values; onChange(fn: (values: Values) => void): () => void };
-  data: {
-    onChange?(fn: (key: string | null) => void): () => void;
-    get(): Promise<Record<string, unknown>>;
-    save(value: Record<string, unknown>): Promise<void>;
-    // 插件接口 1.1：只读、只改一个键，几处同时存也不会互相盖掉
-    read(key: string): Promise<unknown>;
-    write(key: string, value: unknown): Promise<void>;
-  };
-  // 插件接口 1.3：独立隔离的可清理缓存（~/.deskmate/cache/plugins/lyrics/，上限 16MB）
-  cache?: {
-    onChange?(fn: (key: string | null) => void): () => void;
-    get(): Promise<Record<string, unknown>>;
-    save(value: Record<string, unknown>): Promise<void>;
-    read(key: string): Promise<unknown>;
-    write(key: string, value: unknown): Promise<void>;
+  data: Store;
+  cache: Store & {
     clear(): Promise<void>;
-    onCleared(fn: () => void): () => void;
+    onCleared(fn: () => void): Unsubscribe;
   };
+  media: {
+    now(): Promise<NowPlaying | null>;
+    onChange(fn: (np: NowPlaying | null, available: boolean) => void): Unsubscribe;
+    control(action: "play" | "pause" | "toggle" | "next" | "previous"): Promise<void>;
+    seek(positionMs: number): Promise<void>;
+    positionAt(np: Pick<NowPlaying, "positionMs" | "atMs" | "rate" | "durationMs">, nowMs?: number): number;
+  };
+  desktop: { open(card: string): Promise<void>; close(card: string): Promise<void> };
+  broadcast(topic: string, data: unknown): Promise<void>;
+  onMessage(topic: string, fn: (data: unknown) => void): Unsubscribe;
+}
+
+export interface BackendContext extends SharedContext {
+  dir: string;
+  dataDir: string;
+  cacheDir: string;
+  mode: "normal" | "test";
+  log(...args: unknown[]): void;
   http: {
     fetch(
       url: string,
       init?: { method?: string; headers?: Record<string, string>; body?: string },
-    ): Promise<{ status: number; headers: Record<string, string>; body: string }>;
+    ): Promise<{ status: number; headers: Record<string, string>; body: string; url: string }>;
   };
   widgets: { update(widget: string, view: Record<string, unknown> | null): Promise<void> };
-  media: {
-    now(): Promise<NowPlaying | null>;
-    onChange(fn: (np: NowPlaying | null, available: boolean) => void): () => void;
-    control(action: "play" | "pause" | "toggle" | "next" | "previous"): Promise<void>;
-    seek(positionMs: number): Promise<void>;
-    positionAt(np: NowPlaying, nowMs?: number): number;
+  projects: { list(): Promise<{ id: string; name: string; path: string }[]> };
+  open(target: unknown, opts?: { session?: string; source?: string }): Promise<unknown>;
+  tools: {
+    register(specs: {
+      name: string;
+      run(args: Record<string, unknown>, call: unknown): unknown;
+    }[]): Promise<void>;
   };
-  desktop: { open(card: string): Promise<void>; close(card: string): Promise<void> };
-  pet?: {
-    setActivity(
-      activity: {
-        event?: string;
-        state: "vibing" | "working" | "waiting" | "sleeping" | "error";
-        posture?: "roam" | "perch";
-        tempo?: "slow" | "normal" | "fast";
-        bubble?: string;
-        action?: { type: "openPanel" | "openDesktop"; target: string };
-      } | null,
-    ): Promise<void>;
-    react(reaction: {
-      event?: string;
-      kind: "notify" | "celebrate" | "hop" | "wave" | "curious" | "error";
-      mood?: "info" | "ok" | "warn" | "danger";
-      bubble?: string;
-      durationMs?: number;
-      action?: { type: "openPanel" | "openDesktop"; target: string };
-    }): Promise<void>;
-  };
-  theme(): Theme | undefined;
-  onTheme(fn: (theme: Theme) => void): () => void;
+  receipts: { handle(fn: (request: unknown) => unknown): Unsubscribe };
+  context: { provide(fn: (request: unknown) => unknown): Unsubscribe };
+  handle(method: string, fn: (params: unknown) => unknown): Unsubscribe;
+  onPresence(fn: (presence: { open: number; visible: number }) => void): Unsubscribe;
+  onDispose(fn: () => void | Promise<void>): Unsubscribe;
 }
 
-// 页面里拿 ctx：sdk 由 Deskmate 在插件自己的来源下发（/__deskmate/sdk.js）。
-// 地址写成变量，免得 TypeScript 去找这个模块。
-export async function connect(): Promise<PluginContext> {
+interface Frame {
+  width: number;
+  height: number;
+  cells?: { w: number; h: number };
+  mode?: "card" | "expanded";
+}
+
+export interface PageContext extends SharedContext {
+  view: { id: string; session: string; project: string } | undefined;
+  call<T = unknown>(method: string, params?: unknown): Promise<T>;
+  open(target: Record<string, unknown>, opts?: { session?: string }): Promise<unknown>;
+  onOpen(fn: (event: {
+    target: Record<string, unknown>;
+    source: "user" | "agent" | "follow";
+  }) => void): Unsubscribe;
+  theme(): Theme | undefined;
+  onTheme(fn: (theme: Theme) => void): Unsubscribe;
+  ui: {
+    visible(): boolean;
+    onVisibility(fn: (visible: boolean) => void): Unsubscribe;
+    frame(): Frame | undefined;
+    onFrame(fn: (frame: Frame) => void): Unsubscribe;
+  };
+}
+
+// 地址写成变量，免得 TypeScript 在构建时解析宿主下发的 SDK。
+export async function connect(): Promise<PageContext> {
   const url = "/__deskmate/sdk.js";
-  const sdk = (await import(url)) as { connect(): Promise<PluginContext> };
+  const sdk = (await import(url)) as { connect(): Promise<PageContext> };
   return sdk.connect();
 }

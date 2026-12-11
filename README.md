@@ -6,16 +6,18 @@
 
 ## 运行环境
 
-插件跑在 Chromium 沙箱渲染进程里，**没有 Node**。库里只用网页标准能力：`TextEncoder` / `TextDecoder`、`DecompressionStream`、`btoa`、正则的 Unicode 属性类。不用 `fs`、`Buffer`、`node:crypto`、`node:zlib`；WebCrypto 不支持 3DES，所以 QQ 的 3DES 是纯 TS 实现。
+本版要求 Deskmate 插件接口 2.0。后台在 Node 进程里查词和更新组件，页面在沙箱 iframe 中通过 `ctx.call` 请求后台重查。两端都通过 `ctx.media` 读取播放状态，通过 `ctx.data` 和 `ctx.cache` 共享单曲偏移和歌词缓存。清单无需声明媒体或联网权限。
 
-网络请求**不直接 fetch**，由宿主注入：
+QQ 的 QRC 使用纯 TypeScript 实现的定制 3DES，以及 Node 提供的 `DecompressionStream` 和 `TextDecoder`。
+
+数据层接收调用方注入的 `HttpFn`。
 
 ```ts
 type HttpFn = (req: { url: string; method?: "GET" | "POST"; headers?: Record<string, string>; body?: string })
   => Promise<{ status: number; headers: Record<string, string>; body: string }>;
 ```
 
-生产环境由宿主在主进程代发，所以不受跨域限制，也能带 `Referer` / `User-Agent` / `Cookie` 这类页面不让设的头。宿主的实现需要：
+生产环境使用后台的 `ctx.http.fetch`，由 Node 发出请求，支持 `Referer` / `User-Agent` / `Cookie`。注入的实现遵循以下约定。
 
 - 原样转发 `headers`（下表各源都靠它们）；
 - 非 2xx 也照常返回 `status` 和 `body`，不要抛错（各源按状态码与应答体区分「没问成」和「查无」）；
@@ -141,8 +143,8 @@ GPL-3.0-only，全文见 [LICENSE](LICENSE)。
 仓库地址：https://github.com/HuLuca1998/deskmate-plugin-lyrics ，在 Deskmate 的「设置 → 插件 → 从地址安装」里填它。想固定在某一版就在 tag 一栏填版本号（比如 `v0.2.0`），不填就跟着 main，有新提交时在插件那一行点「检查更新」。
 
 版本：
+- **v0.6.0**：迁移到 Deskmate 插件接口 2.0，手动重新找歌词也由 Node 后台联网。
 - **v0.3.1**：歌词菜单页右下角操作胶囊改为鼠标移出自动虚化淡隐，并左让位给 Deskmate 统一的右下角固定按钮（去掉重复桌面图标，双胶囊严丝合缝并排）。
-- **v0.3.0**：接入 Deskmate 插件接口 `1.2` 的灵动岛宠物联动（`ctx.pet`），声明 3 项可独立开关的联动事件（在「设置 → 插件 → 歌词 → 灵动岛宠物联动」中逐项控制）：播放音乐时坐到灵动岛底边悬空晃腿飘音符、切歌蹦跳打招呼、查词忙碌及匹配逐字歌词冒星星/无词歪头。
 - **v0.2.9**：组件精简为两款，配合 Deskmate 编辑态右下角弧形手柄拖拽自由缩放变身：「音乐与歌词」（带封面与播控，`2×1` 迷你胶囊至 `10×1` 宽胶囊、`4×2`～`8×2` 两行一体化卡、`5×3`～`8×3` 三行舞台）和「透明歌词」（无背景无控制纯透明悬浮歌词，`3×1`～`12×1`、`5×2`～`10×2`，长句可轻松拉宽至 8～12 格完整展示）。
 - **v0.2.8**：修复桌面大窗口网格行被歌词列表撑高导致左侧封面/播控被推离视口及歌词不滚动的布局缺陷；桌面大窗口与菜单页均改为垂直正中（`50%`、`50vh`）定位当前实时歌词，前奏期自动对准第一句真歌词。
 - **v0.2.7**：桌面大窗口改为独立设计的专属 UI 套件（`stage.html` + `stage.ts` + `stage.css`，`760×440`，不再复用菜单页），含右侧极细滚轨与悬浮玻璃胶囊套件（一键「回到当前实时歌词」、逐首偏移 `- 0.0s +`、刷新、译文显隐）；修复滚屏浏览后无法定位实时歌词的问题（浏览自动去虚化、点任意句跳转播放、3.5 秒独立定时器保底回中）；小卡片同步压缩至 `420×210` 液态玻璃圆角。

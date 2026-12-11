@@ -233,7 +233,7 @@ export function bytesToHex(b: Uint8Array): string {
 // 解压后的大小封顶，跟 Go 版 krcDecompressedMaxBytes 同值：防一份畸形密文解出巨量数据。
 const maxInflatedBytes = 8 << 20;
 
-// 用网页标准的 DecompressionStream 解 zlib。抛错（流不完整、校验错、尾部多余数据）一律返回 undefined。
+// 用 Node 全局的 DecompressionStream 解 zlib。抛错（流不完整、校验错、尾部多余数据）一律返回 undefined。
 async function inflateStrict(data: Uint8Array): Promise<Uint8Array | undefined> {
   const ds = new DecompressionStream("deflate");
   const writer = ds.writable.getWriter();
@@ -267,7 +267,7 @@ async function inflateStrict(data: Uint8Array): Promise<Uint8Array | undefined> 
 }
 
 // QQ 的密文按 8 字节对齐，zlib 流后面常跟着几个补齐字节。Go 的 zlib.Reader 读到流尾就停、不管后面；
-// 网页的 DecompressionStream 却会因为「尾部有多余数据」报错。补齐最多 7 字节，所以从尾部逐个去掉再试，
+// DecompressionStream 却会因为「尾部有多余数据」报错。补齐最多 7 字节，所以从尾部逐个去掉再试，
 // 只有恰好是 zlib 流原长的那一次能通过 Adler-32 校验，不会把截断的流误当成功。
 async function inflateZlibPadded(data: Uint8Array): Promise<Uint8Array | undefined> {
   for (let trim = 0; trim < 8 && trim < data.length; trim++) {

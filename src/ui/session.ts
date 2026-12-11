@@ -1,6 +1,6 @@
 import type { Lyrics } from "../model.ts";
-import { connect, type NowPlaying, type PluginContext } from "../plugin/deskmate.ts";
-import { loadLyrics, saveTrackOffset, trackOffset, waitLyrics } from "../plugin/library.ts";
+import { connect, type NowPlaying, type PageContext } from "../plugin/deskmate.ts";
+import { saveTrackOffset, trackOffset, waitLyrics } from "../plugin/library.ts";
 import { type LyricsSettings, readSettings } from "../plugin/settings.ts";
 
 // 菜单页和桌面卡片共用的一份状态：正在播放、这首的歌词、偏移。任何一样变了调 onChange，
@@ -9,7 +9,7 @@ import { type LyricsSettings, readSettings } from "../plugin/settings.ts";
 export type LyricsState = "idle" | "loading" | "ready" | "missing" | "unavailable";
 
 export class Session {
-  readonly ctx: PluginContext;
+  readonly ctx: PageContext;
   np: NowPlaying | null = null;
   lyrics: Lyrics | null = null;
   state: LyricsState = "idle";
@@ -18,7 +18,7 @@ export class Session {
   private search: AbortController | undefined;
   private readonly fns = new Set<() => void>();
 
-  private constructor(ctx: PluginContext) {
+  private constructor(ctx: PageContext) {
     this.ctx = ctx;
     this.settings = readSettings(ctx.settings.get());
   }
@@ -77,9 +77,9 @@ export class Session {
     if (!np) return;
     try {
       this.extraMs = await trackOffset(this.ctx, np.trackKey);
-      // 平时等后台查完；主人点了「重新找歌词」才自己查
+      // 平时等后台查完；主人点了「重新找歌词」就请后台重查
       const lyrics = fresh
-        ? await loadLyrics(this.ctx, np, this.settings.sources, { signal: ac.signal, fresh })
+        ? await this.ctx.call<Lyrics | null>("refreshLyrics", np.trackKey)
         : await waitLyrics(this.ctx, np, { signal: ac.signal });
       if (this.search !== ac) return;
       this.lyrics = lyrics;

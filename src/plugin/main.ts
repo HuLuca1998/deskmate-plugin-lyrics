@@ -1,19 +1,18 @@
 import type { Lyrics } from "../model.ts";
-import type { NowPlaying, PluginContext } from "./deskmate.ts";
+import type { BackendContext, NowPlaying } from "./deskmate.ts";
 import { loadLyrics, trackOffset } from "./library.ts";
 import { readSettings } from "./settings.ts";
 import { creditCount, lineIndexAt, msToNextLine, previousLine, secondLine } from "./timeline.ts";
 
-// 歌词插件的后台（Deskmate 的沙箱宿主页面加载它，调 activate）：
+// 歌词插件的后台（Deskmate 的 Node runner 调用 activate）：
 // 跟着正在播放换歌就查歌词，每换一句交一次「音乐与歌词」（带播控，按尺寸自适应变形）和「透明歌词」（纯透明无控制）两个组件的内容。
 // 逐字填色由 Deskmate 的界面层按进度自己画（adr-010 §4），这里不每帧推。
 
 const WIDGET_PLAYER = "two-lines";
 const WIDGET_TRANSPARENT = "transparent-lyrics";
 const MAX_WAKE_MS = 5_000;
-const OFFSET_POLL_MS = 3_000;
 
-export async function activate(ctx: PluginContext): Promise<void> {
+export async function activate(ctx: BackendContext): Promise<void> {
   let settings = readSettings(ctx.settings.get());
   let np: NowPlaying | null = null;
   let lyrics: Lyrics | null = null;
@@ -21,30 +20,8 @@ export async function activate(ctx: PluginContext): Promise<void> {
   let extra = 0;
   let lastIndex: number | undefined;
   let search: AbortController | undefined;
-  let lookingUp = false;
-  let lastPetKey = "";
   let timer: ReturnType<typeof setTimeout> | undefined;
   let disposed = false;
-
-  const syncPet = (): void => {
-    if (!ctx.pet) return;
-    if (!np || !np.playing) {
-      if (lastPetKey === "off") return;
-      lastPetKey = "off";
-      void ctx.pet.setActivity(null).catch(() => {});
-      return;
-    }
-    const nextKey = lookingUp ? "working" : "vibing";
-    if (nextKey === lastPetKey) return;
-    lastPetKey = nextKey;
-    if (lookingUp) {
-      void ctx.pet.setActivity({ event: "lyrics-lookup", state: "working", posture: "roam" }).catch(() => {});
-    } else {
-      void ctx.pet
-        .setActivity({ event: "music", state: "vibing", posture: "perch", tempo: "normal" })
-        .catch(() => {});
-    }
-  };
 
   const offset = (): number => settings.offsetMs + extra;
 
@@ -110,7 +87,7 @@ export async function activate(ctx: PluginContext): Promise<void> {
     );
   };
 
-  const onTrack = async (next: NowPlaying | null, switched: boolean): Promise<void> => {
+  const onTrack = async (next: NowPlaying | null): Promise<void> => {
     if (disposed) return;
     search?.abort();
     search = undefined;
@@ -118,12 +95,7 @@ export async function activate(ctx: PluginContext): Promise<void> {
     lastIndex = undefined;
     np = next;
     extra = 0;
-    lookingUp = Boolean(next);
     push(true);
-    if (switched && next?.playing) {
-      void ctx.pet?.react({ event: "track-change", kind: "hop", mood: "info", durationMs: 1400 }).catch(() => {});
-    }
-    syncPet();
     if (!next) return;
     const ac = new AbortController();
     search = ac;
@@ -134,39 +106,23 @@ export async function activate(ctx: PluginContext): Promise<void> {
       const got = await loadLyrics(ctx, next, settings.sources, { signal: ac.signal });
       if (search !== ac || disposed) return;
       lyrics = got;
-      if (switched && next.playing) {
-        if (got?.wordByWord) {
-          void ctx.pet
-            ?.react({ event: "lyrics-lookup", kind: "celebrate", mood: "ok", durationMs: 1800 })
-            .catch(() => {});
-        } else if (!got) {
-          void ctx.pet
-            ?.react({ event: "lyrics-lookup", kind: "curious", mood: "warn", durationMs: 2000 })
-            .catch(() => {});
-        }
-      }
     } catch {
       // 查不到、取消了：这首就只显示歌名
     }
-    if (search === ac) {
-      lookingUp = false;
-      push(true);
-      syncPet();
-    }
+    if (search === ac) push(true);
   };
 
   const offMedia = ctx.media.onChange((next) => {
-    if ((next?.trackKey ?? null) !== (np?.trackKey ?? null)) void onTrack(next, np !== null);
+    if ((next?.trackKey ?? null) !== (np?.trackKey ?? null)) void onTrack(next);
     else {
       np = next;
       push(true);
-      syncPet();
     }
   });
   const offSettings = ctx.settings.onChange((values) => {
     const before = settings.sources.join();
     settings = readSettings(values);
-    if (settings.sources.join() !== before) void onTrack(np, false);
+    if (settings.sources.join() !== before) void onTrack(np);
     else push(true);
   });
   const refreshOffset = async (): Promise<void> => {
@@ -176,7 +132,6 @@ export async function activate(ctx: PluginContext): Promise<void> {
       const value = await trackOffset(ctx, current.trackKey);
       // 同一首歌暂停、拖进度时 np 会换成新对象：按歌认，不按对象认
       if (np?.trackKey !== current.trackKey || disposed) return;
-      // 老宿主每 3 秒来一次：偏移没变就不重推组件
       if (value === extra) return;
       extra = value;
       push(true);
@@ -184,21 +139,23 @@ export async function activate(ctx: PluginContext): Promise<void> {
       // 读取失败时留用当前偏移，下一次变化再试。
     }
   };
-  let offsetPoll: ReturnType<typeof setInterval> | undefined;
-  const offData = ctx.data.onChange
-    ? ctx.data.onChange((key) => {
-        if (key === "offsets" || key === null) void refreshOffset();
-      })
-    : undefined;
-  if (!ctx.data.onChange) offsetPoll = setInterval(() => void refreshOffset(), OFFSET_POLL_MS);
-  ctx.onDispose?.(() => {
+  const offData = ctx.data.onChange((key) => {
+    if (key === "offsets" || key === null) void refreshOffset();
+  });
+  const offRefresh = ctx.handle("refreshLyrics", async (trackKey) => {
+    if (typeof trackKey !== "string") return null;
+    const current = await ctx.media.now().catch(() => null);
+    if (disposed || !current || current.trackKey !== trackKey) return null;
+    return loadLyrics(ctx, current, settings.sources, { fresh: true });
+  });
+  ctx.onDispose(() => {
     disposed = true;
     search?.abort();
     clearTimeout(timer);
-    clearInterval(offsetPoll);
     offMedia();
     offSettings();
-    offData?.();
+    offData();
+    offRefresh();
   });
-  await onTrack(await ctx.media.now().catch(() => null), false);
+  await onTrack(await ctx.media.now().catch(() => null));
 }

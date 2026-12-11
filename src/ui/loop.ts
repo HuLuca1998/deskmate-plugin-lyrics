@@ -1,9 +1,9 @@
-import type { PluginContext } from "../plugin/deskmate.ts";
+import type { PageContext } from "../plugin/deskmate.ts";
 
 // 逐字歌词按帧画，逐行歌词等到下一次变化；隐藏时取消帧与定时器，恢复时补一帧。
-export function frameLoop(draw: () => boolean | number, ui?: PluginContext["ui"]): () => void {
+export function frameLoop(draw: () => boolean | number, ui: Pick<PageContext["ui"], "visible" | "onVisibility">): () => void {
   let running = false;
-  let visible = ui?.onVisibility ? ui.visible() : !document.hidden;
+  let visible = ui.visible();
   let timer: ReturnType<typeof setTimeout> | undefined;
   let frame: number | undefined;
   const stop = (): void => {
@@ -35,8 +35,7 @@ export function frameLoop(draw: () => boolean | number, ui?: PluginContext["ui"]
     if (visible) kick();
     else stop();
   };
-  if (ui?.onVisibility) ui.onVisibility(onVisibility);
-  else document.addEventListener("visibilitychange", () => onVisibility(!document.hidden));
+  ui.onVisibility(onVisibility);
   return kick;
 }
 

@@ -1,5 +1,5 @@
 import { searchLyrics } from "../index.js";
-// 歌词的取和存（插件接口 1.3 隔离缓存）：
+// 歌词的取和存：
 // - 歌词存在 ctx.cache（~/.deskmate/cache/plugins/lyrics/cache.json，上限 16 MB），与用户配置/偏移完全隔离；
 // - 单曲按哈希槽（s:<规范歌名歌手> / t:<trackKey>）独立键读写，避免每次切歌全量读写整包缓存；
 // - 最多留 MAX_CACHED（500）首，命中有歌词时永不过期并刷新 LRU 时间，常听的歌几乎永远不用重拉；
@@ -72,7 +72,7 @@ function readLruMap(raw) {
 }
 /** 一次性把旧版存在 data.json("lyrics") 里的缓存迁到独立 ctx.cache，不丢用户已缓存歌词 */
 async function ensureMigrated(ctx) {
-    if (!ctx.cache || migrated.has(ctx))
+    if (migrated.has(ctx))
         return;
     migrated.add(ctx);
     try {
@@ -98,8 +98,6 @@ async function ensureMigrated(ctx) {
     }
 }
 async function touchLru(ctx, slot, now) {
-    if (!ctx.cache)
-        return;
     const lru = readLruMap(await ctx.cache.read(LRU_KEY));
     if (lru[slot] !== undefined && now - lru[slot] < LRU_TOUCH_INTERVAL_MS)
         return;
@@ -107,8 +105,6 @@ async function touchLru(ctx, slot, now) {
     await ctx.cache.write(LRU_KEY, lru);
 }
 async function evictOverflow(ctx, lru, limit) {
-    if (!ctx.cache)
-        return lru;
     const sorted = Object.entries(lru).sort((a, b) => b[1] - a[1]);
     if (sorted.length <= limit)
         return lru;
@@ -120,8 +116,6 @@ async function evictOverflow(ctx, lru, limit) {
     return Object.fromEntries(kept);
 }
 async function writeCacheSlot(ctx, slot, entry, maxEntries = MAX_CACHED) {
-    if (!ctx.cache)
-        return;
     const lru = readLruMap(await ctx.cache.read(LRU_KEY));
     lru[slot] = entry.at;
     const trimmed = await evictOverflow(ctx, lru, maxEntries);
@@ -138,8 +132,8 @@ async function writeCacheSlot(ctx, slot, entry, maxEntries = MAX_CACHED) {
     }
     await ctx.cache.write(LRU_KEY, trimmed);
 }
-// 宿主代发 http：不受跨域限制，能带 Referer、User-Agent、Cookie（数据层各源需要）
-export function hostHttp(ctx) {
+// 后台的 ctx.http.fetch 由 Node fetch 实现，能带各源需要的 Referer、User-Agent、Cookie。
+function hostHttp(ctx) {
     return (req) => ctx.http.fetch(req.url, {
         method: req.method ?? "GET",
         headers: req.headers ?? {},
@@ -148,30 +142,20 @@ export function hostHttp(ctx) {
 }
 // 缓存里的一首：歌词；null 是查过、没有；undefined 是没查过或「没有」已经过期
 export async function cachedLyrics(ctx, keyOrRef, now = Date.now()) {
-    if (ctx.cache) {
-        await ensureMigrated(ctx);
-        for (const slot of candidateSlots(keyOrRef)) {
-            const hit = await ctx.cache.read(slot);
-            if (!isCached(hit))
-                continue;
-            if (hit.lyrics === null && now - hit.at > MISS_TTL_MS)
-                continue;
-            if (hit.lyrics !== null)
-                void touchLru(ctx, slot, now).catch(() => { });
-            return hit.lyrics;
-        }
-        return undefined;
+    await ensureMigrated(ctx);
+    for (const slot of candidateSlots(keyOrRef)) {
+        const hit = await ctx.cache.read(slot);
+        if (!isCached(hit))
+            continue;
+        if (hit.lyrics === null && now - hit.at > MISS_TTL_MS)
+            continue;
+        if (hit.lyrics !== null)
+            void touchLru(ctx, slot, now).catch(() => { });
+        return hit.lyrics;
     }
-    // 兼容未提供 ctx.cache 的旧宿主或单测
-    const key = typeof keyOrRef === "string" ? keyOrRef : keyOrRef.trackKey;
-    const hit = record(await ctx.data.read(LEGACY_LYRICS_KEY))[key];
-    if (!hit)
-        return undefined;
-    if (hit.lyrics === null && now - hit.at > MISS_TTL_MS)
-        return undefined;
-    return hit.lyrics;
+    return undefined;
 }
-// 去各源查并写进隔离缓存。后台换歌时调；页面只在主人点「重新找歌词」时调（fresh）
+// 后台换歌时查词并写入隔离缓存，手动刷新时跳过缓存。
 export async function loadLyrics(ctx, np, sources, opts = {}) {
     if (!opts.fresh) {
         const hit = await cachedLyrics(ctx, np);
@@ -187,86 +171,65 @@ export async function loadLyrics(ctx, np, sources, opts = {}) {
     opts.signal?.throwIfAborted();
     const lyrics = result?.lyrics ?? null;
     const entry = { lyrics, at: Date.now() };
-    if (ctx.cache) {
-        await ensureMigrated(ctx);
-        await writeCacheSlot(ctx, primarySlot(np), entry, opts.maxCached ?? MAX_CACHED);
-    }
-    else {
-        const all = { ...record(await ctx.data.read(LEGACY_LYRICS_KEY)), [np.trackKey]: entry };
-        const kept = Object.entries(all)
-            .sort((a, b) => record(b[1]).at - record(a[1]).at)
-            .slice(0, opts.maxCached ?? MAX_CACHED);
-        await ctx.data.write(LEGACY_LYRICS_KEY, Object.fromEntries(kept));
-    }
+    await ensureMigrated(ctx);
+    await writeCacheSlot(ctx, primarySlot(np), entry, opts.maxCached ?? MAX_CACHED);
     return lyrics;
 }
-// 页面等后台查完：新宿主按缓存事件唤醒；旧宿主轮询。返回、超时、取消时释放订阅。
+// 页面按缓存事件等待后台查词。返回、超时、取消时释放订阅。
 export async function waitLyrics(ctx, keyOrRef, opts = {}) {
     opts.signal?.throwIfAborted();
     const cache = ctx.cache;
-    if (cache?.onChange) {
-        return new Promise((resolve, reject) => {
-            let done = false;
-            let reading = false;
-            let dirty = false;
-            let unsubscribe;
-            const finish = (value, error) => {
-                if (done)
-                    return;
-                done = true;
-                clearTimeout(timer);
-                unsubscribe?.();
-                opts.signal?.removeEventListener("abort", abort);
-                if (error !== undefined)
-                    reject(error);
-                else
-                    resolve(value);
-            };
-            const abort = () => finish(null, opts.signal?.reason);
-            const timer = setTimeout(() => finish(null), opts.timeoutMs ?? 20_000);
-            const read = async () => {
-                dirty = true;
-                if (reading || done)
-                    return;
-                reading = true;
-                try {
-                    while (dirty && !done) {
-                        dirty = false;
-                        const hit = await cachedLyrics(ctx, keyOrRef);
-                        if (hit !== undefined)
-                            finish(hit);
-                    }
-                }
-                catch (error) {
-                    finish(null, error);
-                }
-                finally {
-                    reading = false;
-                }
-            };
-            // 先订阅再读，避免首次读取期间的写入被漏掉。
-            const slots = candidateSlots(keyOrRef);
-            unsubscribe = cache.onChange((key) => {
-                if (key === null || slots.includes(key))
-                    void read();
-            });
-            opts.signal?.addEventListener("abort", abort, { once: true });
-            if (opts.signal?.aborted)
-                abort();
+    return new Promise((resolve, reject) => {
+        let done = false;
+        let reading = false;
+        let dirty = false;
+        let unsubscribe;
+        const finish = (value, error) => {
+            if (done)
+                return;
+            done = true;
+            clearTimeout(timer);
+            unsubscribe?.();
+            opts.signal?.removeEventListener("abort", abort);
+            if (error !== undefined)
+                reject(error);
             else
+                resolve(value);
+        };
+        const abort = () => finish(null, opts.signal?.reason);
+        const timer = setTimeout(() => finish(null), opts.timeoutMs ?? 20_000);
+        const read = async () => {
+            dirty = true;
+            if (reading || done)
+                return;
+            reading = true;
+            try {
+                while (dirty && !done) {
+                    dirty = false;
+                    const hit = await cachedLyrics(ctx, keyOrRef);
+                    if (hit !== undefined)
+                        finish(hit);
+                }
+            }
+            catch (error) {
+                finish(null, error);
+            }
+            finally {
+                reading = false;
+            }
+        };
+        // 先订阅再读，避免首次读取期间的写入被漏掉。
+        const slots = candidateSlots(keyOrRef);
+        unsubscribe = cache.onChange((key) => {
+            if (key === null || slots.includes(key))
                 void read();
         });
-    }
-    const deadline = Date.now() + (opts.timeoutMs ?? 20_000);
-    for (;;) {
-        opts.signal?.throwIfAborted();
-        const hit = await cachedLyrics(ctx, keyOrRef);
-        if (hit !== undefined)
-            return hit;
-        if (Date.now() >= deadline)
-            return null;
-        await new Promise((r) => setTimeout(r, opts.everyMs ?? 800));
-    }
+        opts.signal?.addEventListener("abort", abort, { once: true });
+        if (opts.signal?.aborted)
+            abort();
+        else
+            void read();
+    });
 }
 // 这一首单独调的偏移（毫秒）：桌面卡片上的 − / + 调的是它，存在 data.json（清理缓存时保留）
 export async function trackOffset(ctx, key) {

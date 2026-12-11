@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Lyrics } from "../model.ts";
-import type { NowPlaying, PluginContext } from "./deskmate.ts";
+import type { NowPlaying, PageContext } from "./deskmate.ts";
 import { cachedLyrics, saveTrackOffset, songSlot, trackOffset, trackSlot, waitLyrics } from "./library.ts";
 
 const CACHE_KEY_RE = /^[A-Za-z0-9_.:-]{1,128}$/;
@@ -9,13 +9,13 @@ const CACHE_KEY_RE = /^[A-Za-z0-9_.:-]{1,128}$/;
 function fakeCtx(
   initialData: Record<string, unknown> = {},
   initialCache: Record<string, unknown> = {},
-  opts: { withCache?: boolean } = {},
-): { ctx: PluginContext; dataStore: Record<string, unknown>; cacheStore: Record<string, unknown> } {
+): { ctx: Pick<PageContext, "data" | "cache">; dataStore: Record<string, unknown>; cacheStore: Record<string, unknown> } {
   const dataStore: Record<string, unknown> = { ...initialData };
   const cacheStore: Record<string, unknown> = { ...initialCache };
   const ctx = {
     data: {
       get: async () => dataStore,
+      onChange: () => () => {},
       save: async (v: Record<string, unknown>) => {
         Object.assign(dataStore, v);
       },
@@ -25,27 +25,24 @@ function fakeCtx(
         else dataStore[k] = v;
       },
     },
-    ...(opts.withCache !== false
-      ? {
-          cache: {
-            get: async () => cacheStore,
-            save: async (v: Record<string, unknown>) => {
-              Object.assign(cacheStore, v);
-            },
-            read: async (k: string) => cacheStore[k] ?? null,
-            write: async (k: string, v: unknown) => {
-              assert.match(k, CACHE_KEY_RE, `ctx.cache key 非法: ${k}`);
-              if (v === null) delete cacheStore[k];
-              else cacheStore[k] = v;
-            },
-            clear: async () => {
-              for (const k of Object.keys(cacheStore)) delete cacheStore[k];
-            },
-            onCleared: () => () => {},
-          },
-        }
-      : {}),
-  } as unknown as PluginContext;
+    cache: {
+      get: async () => cacheStore,
+      onChange: (_fn: (key: string | null) => void) => () => {},
+      save: async (v: Record<string, unknown>) => {
+        Object.assign(cacheStore, v);
+      },
+      read: async (k: string) => cacheStore[k] ?? null,
+      write: async (k: string, v: unknown) => {
+        assert.match(k, CACHE_KEY_RE, `ctx.cache key 非法: ${k}`);
+        if (v === null) delete cacheStore[k];
+        else cacheStore[k] = v;
+      },
+      clear: async () => {
+        for (const k of Object.keys(cacheStore)) delete cacheStore[k];
+      },
+      onCleared: () => () => {},
+    },
+  } satisfies Pick<PageContext, "data" | "cache">;
   return { ctx, dataStore, cacheStore };
 }
 
@@ -122,19 +119,10 @@ test("旧版 data.json('lyrics') 首次读取自动迁移到 ctx.cache 并释放
   assert.ok(cacheStore[trackSlot("oldTrack")], "已迁移进 ctx.cache");
 });
 
-test("页面等后台查完：按 TrackRef 写入隔离缓存后立刻返回；等不到回 null", async () => {
-  const { ctx } = fakeCtx();
-  const track = makeTrack({ trackKey: "k" });
-  const slot = songSlot(track)!;
-  setTimeout(() => void ctx.cache!.write(slot, { lyrics, at: Date.now() }), 30);
-  assert.deepEqual(await waitLyrics(ctx, track, { everyMs: 10, timeoutMs: 1000 }), lyrics);
-  assert.equal(await waitLyrics(ctx, "nope", { everyMs: 10, timeoutMs: 40 }), null);
-});
-
 test("这一首的偏移存在 data.json，清空 ctx.cache 后偏移不受影响", async () => {
   const { ctx } = fakeCtx({}, { [trackSlot("k")]: { lyrics, at: Date.now() } });
   await saveTrackOffset(ctx, "k", 300);
-  await ctx.cache!.clear();
+  await ctx.cache.clear();
   assert.equal(await trackOffset(ctx, "k"), 300);
   assert.equal(await cachedLyrics(ctx, "k"), undefined);
 });
@@ -142,7 +130,7 @@ test("这一首的偏移存在 data.json，清空 ctx.cache 后偏移不受影�
 function eventCache() {
   const { ctx, cacheStore } = fakeCtx();
   const listeners = new Set<(key: string | null) => void>();
-  ctx.cache!.onChange = (fn) => {
+  ctx.cache.onChange = (fn) => {
     listeners.add(fn);
     return () => { listeners.delete(fn); };
   };
@@ -180,7 +168,7 @@ test("缓存事件：取消、预先取消、超时和读失败均结束等待�
     const { ctx, listeners } = eventCache();
     const ac = new AbortController();
     if (mode === "preabort") ac.abort();
-    if (mode === "error") ctx.cache!.read = async () => { throw new Error("read failed"); };
+    if (mode === "error") ctx.cache.read = async () => { throw new Error("read failed"); };
     const pending = waitLyrics(ctx, "none", { signal: ac.signal, timeoutMs: 15 });
     if (mode === "abort") ac.abort();
     if (mode === "timeout") assert.equal(await pending, null);
@@ -192,10 +180,10 @@ test("缓存事件：取消、预先取消、超时和读失败均结束等待�
 test("缓存事件：初读过程中有写入，完成初读后再次读取，不漏掉通知", async () => {
   const { ctx, cacheStore, listeners, emit } = eventCache();
   const slot = trackSlot("race");
-  const read = ctx.cache!.read;
+  const read = ctx.cache.read;
   let release: (() => void) | undefined;
   let first = true;
-  ctx.cache!.read = async (key) => {
+  ctx.cache.read = async (key) => {
     if (key === slot && first) {
       first = false;
       await new Promise<void>(resolve => { release = resolve; });

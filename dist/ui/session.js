@@ -1,5 +1,5 @@
 import { connect } from "../plugin/deskmate.js";
-import { loadLyrics, saveTrackOffset, trackOffset, waitLyrics } from "../plugin/library.js";
+import { saveTrackOffset, trackOffset, waitLyrics } from "../plugin/library.js";
 import { readSettings } from "../plugin/settings.js";
 export class Session {
     ctx;
@@ -70,9 +70,9 @@ export class Session {
             return;
         try {
             this.extraMs = await trackOffset(this.ctx, np.trackKey);
-            // 平时等后台查完；主人点了「重新找歌词」才自己查
+            // 平时等后台查完；主人点了「重新找歌词」就请后台重查
             const lyrics = fresh
-                ? await loadLyrics(this.ctx, np, this.settings.sources, { signal: ac.signal, fresh })
+                ? await this.ctx.call("refreshLyrics", np.trackKey)
                 : await waitLyrics(this.ctx, np, { signal: ac.signal });
             if (this.search !== ac)
                 return;

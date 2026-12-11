@@ -1,7 +1,7 @@
 // 逐字歌词按帧画，逐行歌词等到下一次变化；隐藏时取消帧与定时器，恢复时补一帧。
 export function frameLoop(draw, ui) {
     let running = false;
-    let visible = ui?.onVisibility ? ui.visible() : !document.hidden;
+    let visible = ui.visible();
     let timer;
     let frame;
     const stop = () => {
@@ -44,10 +44,7 @@ export function frameLoop(draw, ui) {
         else
             stop();
     };
-    if (ui?.onVisibility)
-        ui.onVisibility(onVisibility);
-    else
-        document.addEventListener("visibilitychange", () => onVisibility(!document.hidden));
+    ui.onVisibility(onVisibility);
     return kick;
 }
 // 不逐帧时下一次该画的时间：下一句开始、或者下一整秒（时间显示要走），取近的

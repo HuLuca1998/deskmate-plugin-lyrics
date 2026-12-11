@@ -1,7 +1,7 @@
 // 冒烟脚本：用真实网络对几首熟悉的歌各源查一遍，确认接口还活着。不进 npm test（依赖外网、结果随曲库变化）。
 // 运行：npm run smoke（即 node scripts/smoke.ts）
 //
-// http 用运行时自带的 fetch 实现，跟生产环境宿主代发的签名一致。
+// http 用运行时自带的 fetch 实现，与生产后台的 Node 网络请求使用同一套运行时。
 
 import { searchLyrics, type HttpFn, type SourceName, type Track } from "../src/index.ts";
 
