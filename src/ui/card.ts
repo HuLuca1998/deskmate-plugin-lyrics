@@ -3,6 +3,7 @@ import { clock, creditCount, lineIndexAt, secondLine } from "../plugin/timeline.
 import { el, icon, iconButton, LinePainter, lineEl, texts } from "./dom.ts";
 import { frameLoop, nextWake } from "./loop.ts";
 import { css, paletteOf } from "./palette.ts";
+import { createProgressSync } from "./player-view.ts";
 import { Session } from "./session.ts";
 
 // 桌面卡片（参考图二）：封面颜色的渐变卡片，上面小封面和歌名，中间两行大字歌词，
@@ -56,26 +57,7 @@ document.body.append(card);
 let lastArt: string | undefined;
 let shown: { lyrics: unknown; index: number } = { lyrics: null, index: -2 };
 let painter: LinePainter | undefined;
-let barAnim: Animation | undefined;
-
-/** 底边进度条交给 Web Animations 线性推 scaleX，暂停或播完时不空转 rAF */
-function syncProgress(): void {
-  barAnim?.cancel();
-  barAnim = undefined;
-  const np = s.np;
-  const dur = np?.durationMs ?? 0;
-  if (!np || dur <= 0) {
-    progressFill.style.transform = "scaleX(0)";
-    return;
-  }
-  const p = Math.min(1, Math.max(0, s.ctx.media.positionAt(np) / dur));
-  progressFill.style.transform = `scaleX(${p})`;
-  if (!np.playing || np.rate <= 0 || p >= 1) return;
-  barAnim = progressFill.animate(
-    [{ transform: `scaleX(${p})` }, { transform: "scaleX(1)" }],
-    { duration: (dur * (1 - p)) / np.rate, easing: "linear", fill: "forwards" },
-  );
-}
+const syncProgress = createProgressSync(progressFill, s);
 
 async function swapArt(src: string | undefined): Promise<void> {
   if (src) {
@@ -121,7 +103,7 @@ function showLine(i: number): void {
     painter = new LinePainter(box, line);
   } else {
     painter = undefined;
-    const msg = s.state === "ready" ? (s.np?.title ?? "") : t()[s.state === "missing" ? "missing" : s.state];
+    const msg = s.state === "ready" ? (s.np?.title ?? "") : t()[s.state];
     // 提示（没找到歌词、没在放）用小一号的字，不和歌词抢（Fable 5.2 第二轮审查第 11 条）
     box = el("div", s.state === "ready" ? "main-line" : "main-line msg", msg);
   }

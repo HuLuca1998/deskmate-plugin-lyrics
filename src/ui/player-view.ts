@@ -1,0 +1,293 @@
+import { clock, creditCount, lineIndexAt } from "../plugin/timeline.ts";
+import { icon, LinePainter, lineEl, texts } from "./dom.ts";
+import { frameLoop, nextWake } from "./loop.ts";
+import { css, FALLBACK, paletteOf } from "./palette.ts";
+import type { Session } from "./session.ts";
+
+// 菜单页（menu.ts）与桌面大窗口（stage.ts）共用的滚动歌词播放器逻辑：
+// 进度条 WAAPI 推演、封面淡出淡入切换、景深滚动、滚轮浏览 3.5s 归位、逐字填色帧循环。
+
+const BROWSE_MS = 3_500;
+
+/** 进度条交给 Web Animations 线性推到头，暂停、拖进度、换歌时重建 */
+export function createProgressSync(fill: HTMLElement, s: Session): () => void {
+  let progressKey = "";
+  return () => {
+    const np = s.np;
+    const d = np?.durationMs ?? 0;
+    const key = np ? `${np.trackKey}|${np.positionMs}|${np.atMs}|${np.rate}|${d}` : "";
+    if (key === progressKey) return;
+    progressKey = key;
+    for (const a of fill.getAnimations()) a.cancel();
+    if (!np || !d) {
+      fill.style.transform = "scaleX(0)";
+      return;
+    }
+    const raw = s.ctx.media.positionAt(np);
+    const p = Math.min(1, Math.max(0, raw / d));
+    fill.style.transform = `scaleX(${p})`;
+    if (np.playing && np.rate > 0 && p < 1) {
+      fill.animate([{ transform: `scaleX(${p})` }, { transform: "scaleX(1)" }], {
+        duration: (d - raw) / np.rate,
+        easing: "linear",
+        fill: "forwards",
+      });
+    }
+  };
+}
+
+/** 绑定进度条点击跳转 */
+export function bindSeekBar(bar: HTMLElement, s: Session): void {
+  bar.addEventListener("click", (e) => {
+    const d = s.np?.durationMs;
+    if (!d) return;
+    const r = bar.getBoundingClientRect();
+    void s.ctx.media.seek(Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * d);
+  });
+}
+
+export interface PlayerViewOptions {
+  session: Session;
+  art: HTMLImageElement;
+  bgArt: HTMLImageElement;
+  surface: HTMLElement;
+  title: HTMLElement;
+  sub: HTMLElement;
+  emptyTitle?: () => string;
+  bar: HTMLElement;
+  fill: HTMLElement;
+  elapsed: HTMLElement;
+  total: HTMLElement;
+  playBtn: HTMLButtonElement;
+  lyricsBox: HTMLElement;
+  scroll: HTMLElement;
+  hint: HTMLElement;
+  locateBtn: HTMLButtonElement;
+  browsingTargets: HTMLElement[];
+  onPlace?: (y: number) => void;
+  onLyricsChange?: (synced: boolean) => void;
+  onRender?: () => void;
+}
+
+export interface PlayerViewHandle {
+  snapToLive(instant: boolean): void;
+  recenter(): void;
+}
+
+export function mountPlayerView(opts: PlayerViewOptions): PlayerViewHandle {
+  const { session: s, art, bgArt, surface, title, sub, fill, elapsed, total, playBtn, lyricsBox, scroll, hint, locateBtn } = opts;
+  const t = () => texts(s.ctx.theme()?.locale ?? navigator.language);
+  const syncProgress = createProgressSync(fill, s);
+  bindSeekBar(opts.bar, s);
+
+  let shownLyrics: unknown = null;
+  let lineEls: HTMLElement[] = [];
+  let painter: LinePainter | undefined;
+  let current = -2;
+  let lastArt: string | undefined;
+  let synced = false;
+  let jump = true;
+  let browseY = 0;
+  let baseY = 0;
+  let snapTimer: ReturnType<typeof setTimeout> | undefined;
+
+  function setBrowsing(on: boolean): void {
+    for (const target of opts.browsingTargets) {
+      if (on) target.dataset.browsing = "1";
+      else delete target.dataset.browsing;
+    }
+    locateBtn.classList.toggle("locate-active", on);
+  }
+
+  function place(y: number, instant: boolean): void {
+    if (instant) {
+      scroll.style.transition = "none";
+      scroll.style.transform = `translateY(${-y}px)`;
+      void scroll.offsetHeight;
+      scroll.style.transition = "";
+    } else {
+      scroll.style.transform = `translateY(${-y}px)`;
+    }
+    opts.onPlace?.(y);
+  }
+
+  function center(i: number): void {
+    const lines = s.lyrics?.lines ?? [];
+    const credits = synced ? creditCount(lines) : 0;
+    const focus = i < credits ? (credits < lineEls.length ? credits : 0) : i;
+    const target = lineEls[focus] ?? lineEls[0];
+    if (!target || !synced) return;
+    baseY = Math.max(0, target.offsetTop + target.offsetHeight / 2 - lyricsBox.clientHeight * 0.5);
+    place(baseY + browseY, jump);
+    jump = false;
+  }
+
+  function snapToLive(instant: boolean): void {
+    clearTimeout(snapTimer);
+    snapTimer = undefined;
+    browseY = 0;
+    setBrowsing(false);
+    jump = instant;
+    if (synced && s.lyrics) {
+      const i = lineIndexAt(s.lyrics.lines, s.position());
+      center(i >= 0 ? i : 0);
+    }
+    kick();
+  }
+
+  function mark(from: number, to: number): void {
+    const lo = Math.max(0, Math.min(from, to) - 5);
+    const hi = Math.min(lineEls.length - 1, Math.max(from, to) + 5);
+    for (let k = lo; k <= hi; k++) {
+      const e = lineEls[k];
+      if (!e) continue;
+      const d = Math.abs(k - to);
+      e.classList.toggle("now", k === to);
+      e.classList.toggle("past", k < to);
+      e.classList.toggle("soon", k === to + 1);
+      e.classList.toggle("near", k === to - 1);
+      e.classList.toggle("far", d >= 2 && d < 4);
+    }
+  }
+
+  async function swapArt(src: string | undefined): Promise<void> {
+    if (src) {
+      const img = new Image();
+      img.src = src;
+      await img.decode().catch(() => {});
+      if (s.np?.artwork !== src) return;
+    }
+    art.classList.add("swap");
+    bgArt.classList.add("swap");
+    await new Promise<void>((r) => {
+      const done = (): void => {
+        clearTimeout(timer);
+        art.removeEventListener("transitionend", done);
+        r();
+      };
+      const timer = setTimeout(done, 260);
+      art.addEventListener("transitionend", done);
+    });
+    art.src = src ?? "";
+    bgArt.src = src ?? "";
+    surface.classList.toggle("has-art", Boolean(src));
+    art.classList.remove("swap");
+    bgArt.classList.remove("swap");
+    const [a, b] = src ? await paletteOf(src) : FALLBACK;
+    surface.style.setProperty("--c1", css(a));
+    surface.style.setProperty("--c2", css(b));
+  }
+
+  lyricsBox.addEventListener(
+    "wheel",
+    (e) => {
+      if (!synced) return;
+      e.preventDefault();
+      const max = Math.max(0, scroll.scrollHeight - lyricsBox.clientHeight);
+      browseY = Math.max(-baseY, Math.min(max - baseY, browseY + e.deltaY));
+      setBrowsing(Math.abs(browseY) > 6);
+      place(baseY + browseY, true);
+      clearTimeout(snapTimer);
+      snapTimer = setTimeout(() => snapToLive(false), BROWSE_MS);
+    },
+    { passive: false },
+  );
+
+  let lastSecond = -1;
+  const kick = frameLoop(() => {
+    const np = s.np;
+    if (!np) return false;
+    const raw = s.ctx.media.positionAt(np);
+    const d = np.durationMs ?? 0;
+    const sec = Math.floor(raw / 1000);
+    if (sec !== lastSecond) {
+      lastSecond = sec;
+      elapsed.textContent = clock(raw);
+      total.textContent = d ? clock(d) : "";
+    }
+    if (synced && s.lyrics) {
+      const pos = s.position();
+      const i = lineIndexAt(s.lyrics.lines, pos);
+      if (i !== current) {
+        painter?.reset();
+        const credits = creditCount(s.lyrics.lines);
+        const focus = i < credits ? (credits < lineEls.length ? credits : 0) : i;
+        mark(current, i < credits ? focus - 1 : i);
+        current = i;
+        const line = s.lyrics.lines[i];
+        const box = lineEls[i];
+        painter = line && box && !box.classList.contains("credit") ? new LinePainter(box, line) : undefined;
+        center(i);
+      }
+      painter?.paint(pos);
+    }
+    if (!np.playing) return false;
+    if (d && raw >= d) return false;
+    if (painter && current >= 0 && s.lyrics?.lines[current]?.words?.length) return true;
+    const lines = synced ? (s.lyrics?.lines ?? []) : [];
+    return nextWake(s.position(), lines[current + 1]?.startMs, np.rate);
+  }, s.ctx.ui);
+
+  function render(): void {
+    const np = s.np;
+    syncProgress();
+    document.body.dataset.state = s.state;
+    title.textContent = np?.title ?? opts.emptyTitle?.() ?? "";
+    sub.textContent = np ? [np.artist, np.album].filter(Boolean).join(" — ") : "";
+    opts.onRender?.();
+    if (np?.artwork !== lastArt) {
+      lastArt = np?.artwork;
+      void swapArt(lastArt);
+    }
+    playBtn.replaceChildren(icon(np?.playing ? "pause" : "play"));
+    playBtn.title = np?.playing ? t().pause : t().play;
+    playBtn.setAttribute("aria-label", playBtn.title);
+    hint.textContent = s.state === "ready" ? "" : t()[s.state];
+    if (s.lyrics !== shownLyrics) {
+      shownLyrics = s.lyrics;
+      current = -2;
+      painter = undefined;
+      synced = Boolean(s.lyrics?.synced);
+      lyricsBox.classList.toggle("plain", !synced);
+      opts.onLyricsChange?.(synced);
+      const lines = s.lyrics?.lines ?? [];
+      const credits = synced ? creditCount(lines) : 0;
+      lineEls = lines.map((line, k) => {
+        const credit = k < credits;
+        const node = lineEl(line, credit ? "line credit" : "line");
+        if (synced && !credit) {
+          node.title = t().seekLine;
+          node.addEventListener("click", () => {
+            void s.ctx.media.seek(Math.max(0, line.startMs - s.settings.offsetMs - s.extraMs));
+            snapToLive(false);
+          });
+        }
+        return node;
+      });
+      scroll.replaceChildren(...lineEls);
+      scroll.style.transform = "";
+      lyricsBox.scrollTop = 0;
+      clearTimeout(snapTimer);
+      browseY = 0;
+      setBrowsing(false);
+      jump = true;
+    }
+    kick();
+  }
+
+  s.onChange(render);
+  s.ctx.onTheme(render);
+  window.addEventListener("resize", () => {
+    jump = true;
+    center(current);
+  });
+  render();
+
+  return {
+    snapToLive,
+    recenter() {
+      jump = true;
+      center(current);
+    },
+  };
+}

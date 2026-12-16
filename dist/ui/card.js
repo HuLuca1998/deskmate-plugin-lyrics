@@ -2,6 +2,7 @@ import { clock, creditCount, lineIndexAt, secondLine } from "../plugin/timeline.
 import { el, icon, iconButton, LinePainter, lineEl, texts } from "./dom.js";
 import { frameLoop, nextWake } from "./loop.js";
 import { css, paletteOf } from "./palette.js";
+import { createProgressSync } from "./player-view.js";
 import { Session } from "./session.js";
 // 桌面卡片（参考图二）：封面颜色的渐变卡片，上面小封面和歌名，中间两行大字歌词，
 // 鼠标移上去才浮出播放控制和这首歌的偏移（− / +）。窗口本身透明无框，由 Deskmate 开（ctx.desktop）。
@@ -38,23 +39,7 @@ document.body.append(card);
 let lastArt;
 let shown = { lyrics: null, index: -2 };
 let painter;
-let barAnim;
-/** 底边进度条交给 Web Animations 线性推 scaleX，暂停或播完时不空转 rAF */
-function syncProgress() {
-    barAnim?.cancel();
-    barAnim = undefined;
-    const np = s.np;
-    const dur = np?.durationMs ?? 0;
-    if (!np || dur <= 0) {
-        progressFill.style.transform = "scaleX(0)";
-        return;
-    }
-    const p = Math.min(1, Math.max(0, s.ctx.media.positionAt(np) / dur));
-    progressFill.style.transform = `scaleX(${p})`;
-    if (!np.playing || np.rate <= 0 || p >= 1)
-        return;
-    barAnim = progressFill.animate([{ transform: `scaleX(${p})` }, { transform: "scaleX(1)" }], { duration: (dur * (1 - p)) / np.rate, easing: "linear", fill: "forwards" });
-}
+const syncProgress = createProgressSync(progressFill, s);
 async function swapArt(src) {
     if (src) {
         const img = new Image();
@@ -99,7 +84,7 @@ function showLine(i) {
     }
     else {
         painter = undefined;
-        const msg = s.state === "ready" ? (s.np?.title ?? "") : t()[s.state === "missing" ? "missing" : s.state];
+        const msg = s.state === "ready" ? (s.np?.title ?? "") : t()[s.state];
         // 提示（没找到歌词、没在放）用小一号的字，不和歌词抢（Fable 5.2 第二轮审查第 11 条）
         box = el("div", s.state === "ready" ? "main-line" : "main-line msg", msg);
     }
