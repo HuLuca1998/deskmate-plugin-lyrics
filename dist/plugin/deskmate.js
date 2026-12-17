@@ -1,4 +1,4 @@
-// Deskmate 2.0 的上下文类型，按 runner.ts 和 page-sdk.ts 定义。
+// Deskmate 插件接口 3.0 的上下文类型，按宿主的 plugins/runner.ts（命令的 ctx）和 plugins/page-sdk.ts（页面的 ctx）定义，只写这个插件用到的。
 var __rewriteRelativeImportExtension = (this && this.__rewriteRelativeImportExtension) || function (path, preserveJsx) {
     if (typeof path === "string" && /^\.\.?\//.test(path)) {
         return path.replace(/\.(tsx)$|((?:\.d)?)((?:\.[^./]+?)?)\.([cm]?)ts$/i, function (m, tsx, d, ext, cm) {

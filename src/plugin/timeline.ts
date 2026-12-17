@@ -1,6 +1,6 @@
 import type { LyricLine } from "../model.ts";
 
-// 按播放位置找歌词：后台交「歌词」组件、菜单页和桌面卡片的滚动与逐字填色都用这一份，不各写各的。
+// 按播放位置找歌词：命令交「歌词」组件、菜单页和桌面卡片的滚动与逐字填色都用这一份，不各写各的。
 
 // 现在唱到第几句：起点不晚于 posMs 的最后一句；第一句还没开始时回 -1。
 // lines 按 startMs 升序（数据层保证）；二分查找，每帧调也不费事。
@@ -19,13 +19,6 @@ export function lineIndexAt(lines: readonly LyricLine[], posMs: number): number 
     }
   }
   return found;
-}
-
-// 下一句开始还差多少实际毫秒；同一时刻的行一起跳过，暂停或无效倍速不唤醒。
-export function msToNextLine(lines: readonly LyricLine[], posMs: number, rate: number): number | undefined {
-  if (!Number.isFinite(posMs) || !Number.isFinite(rate) || rate <= 0) return undefined;
-  const next = lines[lineIndexAt(lines, posMs) + 1];
-  return next ? (next.startMs - posMs) / rate : undefined;
 }
 
 // 一个字填到哪：0～1。还没唱到是 0，唱完是 1。

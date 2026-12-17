@@ -1,7 +1,7 @@
 import { searchLyrics } from "../index.ts";
 import type { HttpFn } from "../http.ts";
 import type { Lyrics, SourceName } from "../model.ts";
-import type { BackendContext, NowPlaying, PageContext } from "./deskmate.ts";
+import type { CommandContext, NowPlaying, PageContext } from "./deskmate.ts";
 
 // 歌词的取和存：
 // - 歌词存在 ctx.cache（~/.deskmate/cache/plugins/lyrics/cache.json，上限 16 MB），与用户配置/偏移完全隔离；
@@ -10,6 +10,7 @@ import type { BackendContext, NowPlaying, PageContext } from "./deskmate.ts";
 // - 跨播放器播放同一首歌（歌名+歌手+相近时长一致）也能直接命中同一份本地缓存；
 // - 查不到（null）只保留 MISS_TTL_MS（30 分钟），避免偶发断网后一直当成没词；
 // - 升级后首次读取会自动把旧版 ctx.data("lyrics") 里的缓存迁到 ctx.cache 并释放 data.json 空间。
+// 命令和页面都用这一份：命令查词、写缓存，页面先读缓存，没有才 ctx.call 让命令去查。
 
 const MAX_CACHED = 500;
 const LEGACY_LYRICS_KEY = "lyrics";
@@ -150,8 +151,8 @@ async function writeCacheSlot(ctx: StorageContext, slot: string, entry: Cached, 
   await ctx.cache.write(LRU_KEY, trimmed);
 }
 
-// 后台的 ctx.http.fetch 由 Node fetch 实现，能带各源需要的 Referer、User-Agent、Cookie。
-function hostHttp(ctx: BackendContext): HttpFn {
+// 命令的 ctx.http.fetch 由 Node fetch 实现，能带各源需要的 Referer、User-Agent、Cookie。
+function hostHttp(ctx: Pick<CommandContext, "http">): HttpFn {
   return (req) =>
     ctx.http.fetch(req.url, {
       method: req.method ?? "GET",
@@ -171,15 +172,16 @@ export async function cachedLyrics(
     const hit = await ctx.cache.read(slot);
     if (!isCached(hit)) continue;
     if (hit.lyrics === null && now - hit.at > MISS_TTL_MS) continue;
-    if (hit.lyrics !== null) void touchLru(ctx, slot, now).catch(() => {});
+    // 等它写完再回：命令回了进程就可能被收掉，不能留没写完的
+    if (hit.lyrics !== null) await touchLru(ctx, slot, now).catch(() => {});
     return hit.lyrics;
   }
   return undefined;
 }
 
-// 后台换歌时查词并写入隔离缓存，手动刷新时跳过缓存。
+// 命令里查词并写入隔离缓存，手动刷新时跳过缓存。
 export async function loadLyrics(
-  ctx: BackendContext,
+  ctx: Pick<CommandContext, "data" | "cache" | "http">,
   np: NowPlaying,
   sources: SourceName[],
   opts: { signal?: AbortSignal; fresh?: boolean; maxCached?: number } = {},
@@ -203,57 +205,6 @@ export async function loadLyrics(
   await ensureMigrated(ctx);
   await writeCacheSlot(ctx, primarySlot(np), entry, opts.maxCached ?? MAX_CACHED);
   return lyrics;
-}
-
-// 页面按缓存事件等待后台查词。返回、超时、取消时释放订阅。
-export async function waitLyrics(
-  ctx: StorageContext,
-  keyOrRef: string | TrackRef,
-  opts: { signal?: AbortSignal; timeoutMs?: number } = {},
-): Promise<Lyrics | null> {
-  opts.signal?.throwIfAborted();
-  const cache = ctx.cache;
-  return new Promise<Lyrics | null>((resolve, reject) => {
-    let done = false;
-    let reading = false;
-    let dirty = false;
-    let unsubscribe: (() => void) | undefined;
-    const finish = (value: Lyrics | null, error?: unknown): void => {
-      if (done) return;
-      done = true;
-      clearTimeout(timer);
-      unsubscribe?.();
-      opts.signal?.removeEventListener("abort", abort);
-      if (error !== undefined) reject(error);
-      else resolve(value);
-    };
-    const abort = (): void => finish(null, opts.signal?.reason);
-    const timer = setTimeout(() => finish(null), opts.timeoutMs ?? 20_000);
-    const read = async (): Promise<void> => {
-      dirty = true;
-      if (reading || done) return;
-      reading = true;
-      try {
-        while (dirty && !done) {
-          dirty = false;
-          const hit = await cachedLyrics(ctx, keyOrRef);
-          if (hit !== undefined) finish(hit);
-        }
-      } catch (error) {
-        finish(null, error);
-      } finally {
-        reading = false;
-      }
-    };
-    // 先订阅再读，避免首次读取期间的写入被漏掉。
-    const slots = candidateSlots(keyOrRef);
-    unsubscribe = cache.onChange((key) => {
-      if (key === null || slots.includes(key)) void read();
-    });
-    opts.signal?.addEventListener("abort", abort, { once: true });
-    if (opts.signal?.aborted) abort();
-    else void read();
-  });
 }
 
 // 这一首单独调的偏移（毫秒）：桌面卡片上的 − / + 调的是它，存在 data.json（清理缓存时保留）

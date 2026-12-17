@@ -6,7 +6,12 @@
 
 ## 运行环境
 
-本版要求 Deskmate 插件接口 2.0。后台在 Node 进程里查词和更新组件，页面在沙箱 iframe 中通过 `ctx.call` 请求后台重查。两端都通过 `ctx.media` 读取播放状态，通过 `ctx.data` 和 `ctx.cache` 共享单曲偏移和歌词缓存。清单无需声明媒体或联网权限。
+本版要求 Deskmate 插件接口 3.0（清单 `engines.deskmate` 为 `^3.0`）。插件没有常驻进程：`main` 导出两条命令，有调用时 Deskmate 才起进程，跑完闲 30 秒就退。
+
+- `widgets`：清单里的触发器（`on`）在「音乐与歌词」或「透明歌词」组件露着时，换歌、暂停、拖进度、改设置、组件露出来那一刻各跑一次。它读正在播放、查缓存（没有就先交歌名再联网查），把整首带时间的歌词连同 `trackKey` 一次交给两个组件；之后挑当前句、逐字填色、暂停和拖进度都由 Deskmate 按正在播放的实时进度自己来。同一首、歌词和偏移都没变时不再交。组件都藏着时 Deskmate 不听正在播放，也不起插件进程。
+- `lyrics`：页面要这首的歌词时调（页面先读缓存，没有才调），`{ fresh: true }` 是「重新找歌词」，找完也让组件换上。
+
+单曲偏移存在 `ctx.data`，歌词缓存在 `ctx.cache`，页面和命令共用；偏移直接折进交给组件的时间里。清单无需声明媒体或联网权限。
 
 QQ 的 QRC 使用纯 TypeScript 实现的定制 3DES，以及 Node 提供的 `DecompressionStream` 和 `TextDecoder`。
 
@@ -17,7 +22,7 @@ type HttpFn = (req: { url: string; method?: "GET" | "POST"; headers?: Record<str
   => Promise<{ status: number; headers: Record<string, string>; body: string }>;
 ```
 
-生产环境使用后台的 `ctx.http.fetch`，由 Node 发出请求，支持 `Referer` / `User-Agent` / `Cookie`。注入的实现遵循以下约定。
+生产环境使用命令的 `ctx.http.fetch`，由 Node 发出请求，支持 `Referer` / `User-Agent` / `Cookie`。注入的实现遵循以下约定。
 
 - 原样转发 `headers`（下表各源都靠它们）；
 - 非 2xx 也照常返回 `status` 和 `body`，不要抛错（各源按状态码与应答体区分「没问成」和「查无」）；
@@ -143,6 +148,7 @@ GPL-3.0-only，全文见 [LICENSE](LICENSE)。
 仓库地址：https://github.com/HuLuca1998/deskmate-plugin-lyrics ，在 Deskmate 的「设置 → 插件 → 从地址安装」里填它。想固定在某一版就在 tag 一栏填版本号（比如 `v0.2.0`），不填就跟着 main，有新提交时在插件那一行点「检查更新」。
 
 版本：
+- **v0.7.0**：迁移到 Deskmate 插件接口 3.0：没有常驻后台，组件靠清单触发器一次拿整首歌词、由 Deskmate 按进度往下走；页面先读缓存、没有才调命令查。
 - **v0.6.0**：迁移到 Deskmate 插件接口 2.0，手动重新找歌词也由 Node 后台联网。
 - **v0.3.1**：歌词菜单页右下角操作胶囊改为鼠标移出自动虚化淡隐，并左让位给 Deskmate 统一的右下角固定按钮（去掉重复桌面图标，双胶囊严丝合缝并排）。
 - **v0.2.9**：组件精简为两款，配合 Deskmate 编辑态右下角弧形手柄拖拽自由缩放变身：「音乐与歌词」（带封面与播控，`2×1` 迷你胶囊至 `10×1` 宽胶囊、`4×2`～`8×2` 两行一体化卡、`5×3`～`8×3` 三行舞台）和「透明歌词」（无背景无控制纯透明悬浮歌词，`3×1`～`12×1`、`5×2`～`10×2`，长句可轻松拉宽至 8～12 格完整展示）。
@@ -160,7 +166,7 @@ GPL-3.0-only，全文见 [LICENSE](LICENSE)。
 这个仓库本身就是 Deskmate 的外来插件（清单在 `deskmate-plugin.json`）：
 
 - **装**：Deskmate 的设置 → 插件 → 从地址安装，填这个仓库的 git 地址或本机路径。要 Deskmate 读得到正在播放（`brew install media-control`）。
-- **后台**（`src/plugin/main.ts`）：跟着正在播放换歌就查歌词，按歌缓存在独立的 `ctx.cache` 中（单曲偏移存在 `ctx.data`）；每换一句更新「音乐与歌词」和「透明歌词」两款组件的内容，逐字填色由 Deskmate 按进度画。
+- **命令**（`src/plugin/main.ts`，组件的样子在 `src/plugin/widget-view.ts`）：组件露着时换歌就查歌词，按歌缓存在独立的 `ctx.cache` 中（单曲偏移存在 `ctx.data`）；一次把整首交给「音乐与歌词」和「透明歌词」两款组件，换句、逐字填色由 Deskmate 按进度画。整首超过 Deskmate 的 64 KB 上限时依次去掉唱过的逐字、去掉全部逐字、从上一句起往后截。
 - **菜单页**（`ui/index.html` + `src/ui/menu.ts`）：左边封面、歌名、进度和播放控制，右边滚动歌词、当前句逐字填色。
 - **桌面歌词**（小卡片 `ui/card.html` + `src/ui/card.ts`，大窗口 `ui/stage.html` + `src/ui/stage.ts`）：支持双尺寸切换——小卡片为封面配色渐变卡、两行逐字歌词、悬停玻璃胶囊控件与底边细进度条；大窗口为左封面播放控制与右滚动逐字歌词。菜单页右下角或设置里可打开，悬停顶栏可一键切换尺寸。
 - **设置**：整体偏移、第二行显示译文还是下一句、三个歌词源的开关，都在清单里，由 Deskmate 生成设置项。

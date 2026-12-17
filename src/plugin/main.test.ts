@@ -1,160 +1,194 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { activate } from "./main.ts";
-import type { BackendContext, NowPlaying, Values } from "./deskmate.ts";
 import type { Lyrics } from "../model.ts";
-import { songSlot, trackSlot } from "./library.ts";
+import type { CommandContext, NowPlaying, Values } from "./deskmate.ts";
+import { songSlot } from "./library.ts";
+import { commands } from "./main.ts";
 
-test("后台排程：按句与倍速加 4ms、最长 5s，媒体/设置/偏移立即重排", async () => {
-  const original = { timeout: setTimeout, clear: clearTimeout };
-  const timers = new Map<number, { fn: () => void; ms: number }>();
-  let id = 0;
-  globalThis.setTimeout = ((fn: () => void, ms: number) => { timers.set(++id, { fn, ms }); return id; }) as typeof setTimeout;
-  globalThis.clearTimeout = ((key: number) => { timers.delete(key); }) as typeof clearTimeout;
-  const flush = async () => { for (let i = 0; i < 40; i++) await Promise.resolve(); };
-  try {
-    let media!: (np: NowPlaying | null) => void;
-    let settings!: (values: Values) => void;
-    let data!: (key: string | null) => void;
-    let dispose!: () => void;
-    let offset = 0;
-    let reads = 0;
-    let updates = 0;
-    let off = 0;
-    const np: NowPlaying = {
-      trackKey: "a", title: "", artist: "", positionMs: 1000, atMs: 0, rate: 2, playing: true, player: "test",
-    };
-    const lyrics: Lyrics = {
-      source: "qq", songId: "a", synced: true, wordByWord: false,
-      lines: [0, 3000, 20_000].map(startMs => ({ startMs, endMs: startMs + 1000, text: "歌词" })),
-    };
-    const ctx = {
-      settings: { get: () => ({}), onChange: (fn: typeof settings) => { settings = fn; return () => { off++; }; } },
-      data: {
-        read: async (key: string) => { if (key === "offsets") { reads++; return { a: offset }; } return null; },
-        onChange: (fn: typeof data) => { data = fn; return () => { off++; }; },
-      },
-      cache: { read: async (key: string) => key === trackSlot("a") ? { lyrics, at: Date.now() } : null, write: async () => {} },
-      media: {
-        now: async () => np,
-        onChange: (fn: typeof media) => { media = fn; return () => { off++; }; },
-        positionAt: (value: NowPlaying) => value.positionMs,
-      },
-      widgets: { update: async () => { updates++; } },
-      handle: () => () => { off++; },
-      onDispose: (fn: () => void) => { dispose = fn; return () => {}; },
-    } as unknown as BackendContext;
-    await activate(ctx);
-    const delay = () => [...timers.values()][0]?.ms;
-    assert.equal(delay(), 1004);
-    media({ ...np, positionMs: 3000, rate: 1 });
-    assert.equal(delay(), 5000, "长间隔封顶");
-    const [timerId, timer] = [...timers][0]!;
-    timers.delete(timerId);
-    const before = updates;
-    timer.fn();
-    assert.equal(updates, before, "同一句不重复推送，但继续排程");
-    assert.equal(delay(), 5000);
-    media({ ...np, positionMs: 3000, playing: false });
-    assert.equal(timers.size, 0);
-    media(np);
-    settings({ offset: 1 });
-    assert.equal(delay(), 504, "设置变化立即重算偏移");
-    offset = 500;
-    const oldReads = reads;
-    data("unrelated");
-    await flush();
-    assert.equal(reads, oldReads);
-    data("offsets");
-    await flush();
-    assert.equal(delay(), 254, "单曲偏移变化立即推送并重排");
-    offset = 0;
-    data(null);
-    await flush();
-    assert.equal(delay(), 504, "整份数据替换也刷新偏移");
-    media({ ...np, positionMs: 20_000 });
-    assert.equal(timers.size, 0, "末句之后不唤醒");
-    media({ ...np, trackKey: "b", playing: false });
-    await flush();
-    assert.equal(timers.size, 0, "无歌词不唤醒");
-    media(null);
-    await flush();
-    assert.equal(timers.size, 0);
-    dispose();
-    assert.equal(timers.size, 0);
-    assert.equal(off, 4);
-  } finally {
-    globalThis.setTimeout = original.timeout;
-    globalThis.clearTimeout = original.clear;
-  }
+// 假的命令 ctx：正在播放、data、cache、组件、网络都记在 world 里，每次 make() 一份新的 ctx（像宿主每条命令给的那样）
+function world(track: NowPlaying | null) {
+  const w = {
+    np: track,
+    settings: { sourceQq: false, sourceNetease: false } as Values,
+    data: new Map<string, unknown>(),
+    cache: new Map<string, unknown>(),
+    updates: [] as [string, Record<string, unknown> | null][],
+    requests: [] as string[],
+    // 网络请求回之前先等它（测「查的时候换歌了」）
+    gate: undefined as Promise<void> | undefined,
+    make(signal = new AbortController().signal): CommandContext {
+      return {
+        id: "lyrics",
+        apiVersion: "3.0.0",
+        dataDir: "/tmp/d",
+        cacheDir: "/tmp/c",
+        mode: "test",
+        signal,
+        log: () => {},
+        settings: { get: () => w.settings },
+        data: { read: async (k) => w.data.get(k) ?? null, write: async (k, v) => void w.data.set(k, v) },
+        cache: {
+          read: async (k) => w.cache.get(k) ?? null,
+          write: async (k, v) => void (v === null ? w.cache.delete(k) : w.cache.set(k, v)),
+          clear: async () => w.cache.clear(),
+        },
+        widgets: {
+          update: async (id, view) => {
+            w.updates.push([id, view]);
+          },
+        },
+        media: {
+          now: async () => w.np,
+          positionAt: (np) => np.positionMs,
+        },
+        http: {
+          fetch: async (url) => {
+            w.requests.push(url);
+            await w.gate;
+            const t = w.np ?? track;
+            return {
+              status: 200,
+              headers: {},
+              url,
+              body: JSON.stringify({
+                id: 42,
+                trackName: t?.title,
+                artistName: t?.artist,
+                duration: 294,
+                syncedLyrics: "[00:01.00]first line\n[00:05.00]second line\n[00:09.00]third line",
+              }),
+            };
+          },
+        },
+      };
+    },
+  };
+  return w;
+}
+
+const track = (over: Partial<NowPlaying> = {}): NowPlaying => ({
+  trackKey: "billie-jean",
+  title: "Billie Jean",
+  artist: "Michael Jackson",
+  durationMs: 294_000,
+  positionMs: 6000,
+  atMs: Date.now(),
+  rate: 1,
+  playing: true,
+  player: "test",
+  ...over,
 });
 
-test("手动重查通过后台 HTTP 跳过旧缓存，只为当前曲目查词", async () => {
-  const track: NowPlaying = {
-    trackKey: "billie-jean",
-    title: "Billie Jean",
-    artist: "Michael Jackson",
-    durationMs: 294_000,
-    positionMs: 0,
-    atMs: 0,
-    rate: 0,
-    playing: false,
-    player: "test",
-  };
-  const slot = songSlot(track)!;
-  const cache = new Map<string, unknown>([[slot, { lyrics: null, at: Date.now() }]]);
-  const handlers = new Map<string, (params: unknown) => unknown>();
-  const requests: string[] = [];
-  let dispose!: () => void;
-  const off = () => {};
-  const ctx = {
-    settings: {
-      get: () => ({ sourceQq: false, sourceNetease: false }),
-      onChange: () => off,
-    },
-    data: { read: async () => null, onChange: () => off },
-    cache: {
-      read: async (key: string) => cache.get(key),
-      write: async (key: string, value: unknown) => { cache.set(key, value); },
-    },
-    media: { now: async () => track, onChange: () => off, positionAt: () => 0 },
-    http: {
-      fetch: async (url: string) => {
-        requests.push(url);
-        return {
-          status: 200,
-          headers: {},
-          url,
-          body: JSON.stringify({
-            id: 42, trackName: track.title, artistName: track.artist, duration: 294,
-            syncedLyrics: "[00:01.00]first line\n[00:05.00]second line\n[00:09.00]third line",
-          }),
-        };
-      },
-    },
-    widgets: { update: async () => {} },
-    handle: (method: string, fn: (params: unknown) => unknown) => {
-      handlers.set(method, fn);
-      return () => { handlers.delete(method); };
-    },
-    onDispose: (fn: () => void) => { dispose = fn; return off; },
-  } as unknown as BackendContext;
-  await activate(ctx);
-  const refresh = handlers.get("refreshLyrics");
-  assert.ok(refresh);
-  try {
-    assert.equal(await refresh({ trackKey: track.trackKey }), null);
-    assert.equal(await refresh("previous-track"), null);
-    assert.deepEqual(requests, [], "初次读缓存和无效重查都不发请求");
+const lyrics: Lyrics = {
+  source: "qq",
+  songId: "a",
+  synced: true,
+  wordByWord: false,
+  lines: [1000, 5000, 9000].map((startMs, i) => ({ startMs, endMs: startMs + 1000, text: `第${i + 1}句` })),
+};
 
-    const result = await refresh(track.trackKey) as Lyrics | null;
-    assert.equal(result?.songId, "42");
-    assert.equal(result?.lines[0]?.text, "first line");
-    assert.equal(requests.length, 1);
-    assert.equal(new URL(requests[0]!).hostname, "lrclib.net");
-    assert.deepEqual((cache.get(slot) as { lyrics: Lyrics }).lyrics, result);
-  } finally {
-    dispose();
-  }
-  assert.equal(handlers.has("refreshLyrics"), false);
+const run = (name: string, ctx: CommandContext, params: unknown = null) => {
+  const fn = commands[name];
+  assert.ok(fn, name);
+  return fn(params, ctx);
+};
+
+test("widgets：有缓存就一次交整首给两个组件；同一首暂停、拖进度不再交；偏移变了、换歌、没在放再交", async () => {
+  const np = track({ trackKey: "w1" });
+  const w = world(np);
+  w.cache.set(songSlot(np)!, { lyrics, at: Date.now() });
+  await run("widgets", w.make());
+  assert.deepEqual(
+    w.updates.map(([id]) => id),
+    ["two-lines", "transparent-lyrics"],
+  );
+  const [player, transparent] = w.updates.map(([, v]) => v as Record<string, unknown>);
+  assert.equal(player?.controls, true);
+  assert.equal(transparent?.transparent, true);
+  assert.equal(player?.trackKey, "w1");
+  assert.ok(Math.abs((player?.positionMs as number) - 6000) < 200, "真实进度（不加偏移）");
+  assert.deepEqual(
+    (player?.lines as { text: string }[]).map((l) => l.text),
+    ["Billie Jean — Michael Jackson", "第1句", "第2句", "第3句"],
+  );
+  assert.deepEqual(w.requests, [], "有缓存不联网");
+
+  w.updates.length = 0;
+  w.np = { ...np, playing: false, rate: 0, positionMs: 7000 };
+  await run("widgets", w.make());
+  w.np = { ...np, positionMs: 100_000 };
+  await run("widgets", w.make());
+  assert.equal(w.updates.length, 0, "暂停、拖进度：Deskmate 按 trackKey 跟实时进度，不用再交");
+
+  w.data.set("offsets", { w1: 500 });
+  await run("widgets", w.make());
+  assert.equal(w.updates.length, 2, "这一首的偏移变了要重交");
+  const shifted = (w.updates[0]?.[1]?.lines as { startMs: number }[]).map((l) => l.startMs);
+  assert.deepEqual(shifted, [0, 500, 4500, 8500]);
+
+  w.updates.length = 0;
+  w.settings = { ...w.settings, offset: 1 };
+  await run("widgets", w.make());
+  assert.equal(w.updates.length, 2, "整体偏移变了也重交");
+
+  w.updates.length = 0;
+  w.np = null;
+  await run("widgets", w.make());
+  assert.deepEqual(w.updates[0], ["two-lines", null]);
+  assert.equal((w.updates[1]?.[1] as { line: { text: string } }).line.text, "", "透明歌词交空的透明态");
+});
+
+test("widgets：没缓存先交歌名再联网查，查到写缓存再交整首；查的时候换歌了不交旧的", async () => {
+  const np = track({ trackKey: "w2" });
+  const w = world(np);
+  await run("widgets", w.make());
+  assert.equal(w.requests.length > 0, true);
+  assert.equal(w.updates.length, 4);
+  assert.equal((w.updates[0]?.[1] as { lines?: unknown }).lines, undefined, "先交只有歌名的");
+  assert.equal((w.updates[0]?.[1] as { line: { text: string } }).line.text, "Billie Jean — Michael Jackson");
+  assert.equal((w.updates[2]?.[1] as { lines: unknown[] }).lines.length, 4);
+  assert.ok((w.cache.get(songSlot(np)!) as { lyrics: Lyrics }).lyrics);
+
+  const other = world(track({ trackKey: "w3", title: "Beat It" }));
+  let open!: () => void;
+  other.gate = new Promise((r) => {
+    open = r;
+  });
+  const pending = run("widgets", other.make());
+  await new Promise((r) => setTimeout(r, 5));
+  other.np = track({ trackKey: "w4", title: "Thriller" });
+  open();
+  await pending;
+  assert.equal(other.updates.length, 2, "只交了先前那份歌名，旧歌的歌词不交");
+});
+
+test("lyrics：先看缓存；已经换歌回 null；同时要同一首只联网一次", async () => {
+  const np = track({ trackKey: "l1" });
+  const w = world(np);
+  w.cache.set(songSlot(np)!, { lyrics, at: Date.now() });
+  assert.deepEqual(await run("lyrics", w.make(), { trackKey: "l1" }), lyrics);
+  assert.equal(await run("lyrics", w.make(), { trackKey: "previous" }), null);
+  assert.deepEqual(w.requests, []);
+  assert.equal(w.updates.length, 0, "页面要歌词不动组件");
+
+  const fresh = world(track({ trackKey: "l2" }));
+  const [a, b] = (await Promise.all([run("lyrics", fresh.make()), run("widgets", fresh.make())])) as [Lyrics, null];
+  assert.equal(a.songId, "42");
+  assert.equal(b, null);
+  const searches = fresh.requests.filter((u) => new URL(u).pathname === "/api/get");
+  assert.equal(searches.length, new Set(searches).size, "同一首同一时间只查一份");
+});
+
+test("lyrics fresh：跳过缓存重查、写回缓存，并让组件换上新找到的", async () => {
+  const np = track({ trackKey: "f1" });
+  const w = world(np);
+  const slot = songSlot(np)!;
+  w.cache.set(slot, { lyrics: null, at: Date.now() });
+  assert.equal(await run("lyrics", w.make()), null, "查过没有（30 分钟内）就不联网");
+  assert.deepEqual(w.requests, []);
+  const result = (await run("lyrics", w.make(), { trackKey: "f1", fresh: true })) as Lyrics;
+  assert.equal(result.lines[0]?.text, "first line");
+  assert.equal(new URL(w.requests[0]!).hostname, "lrclib.net");
+  assert.deepEqual((w.cache.get(slot) as { lyrics: Lyrics }).lyrics, result);
+  assert.equal((w.updates.at(-1)?.[1] as { lines: unknown[] }).lines.length, 4);
 });

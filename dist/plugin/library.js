@@ -6,6 +6,7 @@ import { searchLyrics } from "../index.js";
 // - 跨播放器播放同一首歌（歌名+歌手+相近时长一致）也能直接命中同一份本地缓存；
 // - 查不到（null）只保留 MISS_TTL_MS（30 分钟），避免偶发断网后一直当成没词；
 // - 升级后首次读取会自动把旧版 ctx.data("lyrics") 里的缓存迁到 ctx.cache 并释放 data.json 空间。
+// 命令和页面都用这一份：命令查词、写缓存，页面先读缓存，没有才 ctx.call 让命令去查。
 const MAX_CACHED = 500;
 const LEGACY_LYRICS_KEY = "lyrics";
 const OFFSETS_KEY = "offsets";
@@ -132,7 +133,7 @@ async function writeCacheSlot(ctx, slot, entry, maxEntries = MAX_CACHED) {
     }
     await ctx.cache.write(LRU_KEY, trimmed);
 }
-// 后台的 ctx.http.fetch 由 Node fetch 实现，能带各源需要的 Referer、User-Agent、Cookie。
+// 命令的 ctx.http.fetch 由 Node fetch 实现，能带各源需要的 Referer、User-Agent、Cookie。
 function hostHttp(ctx) {
     return (req) => ctx.http.fetch(req.url, {
         method: req.method ?? "GET",
@@ -149,13 +150,14 @@ export async function cachedLyrics(ctx, keyOrRef, now = Date.now()) {
             continue;
         if (hit.lyrics === null && now - hit.at > MISS_TTL_MS)
             continue;
+        // 等它写完再回：命令回了进程就可能被收掉，不能留没写完的
         if (hit.lyrics !== null)
-            void touchLru(ctx, slot, now).catch(() => { });
+            await touchLru(ctx, slot, now).catch(() => { });
         return hit.lyrics;
     }
     return undefined;
 }
-// 后台换歌时查词并写入隔离缓存，手动刷新时跳过缓存。
+// 命令里查词并写入隔离缓存，手动刷新时跳过缓存。
 export async function loadLyrics(ctx, np, sources, opts = {}) {
     if (!opts.fresh) {
         const hit = await cachedLyrics(ctx, np);
@@ -174,62 +176,6 @@ export async function loadLyrics(ctx, np, sources, opts = {}) {
     await ensureMigrated(ctx);
     await writeCacheSlot(ctx, primarySlot(np), entry, opts.maxCached ?? MAX_CACHED);
     return lyrics;
-}
-// 页面按缓存事件等待后台查词。返回、超时、取消时释放订阅。
-export async function waitLyrics(ctx, keyOrRef, opts = {}) {
-    opts.signal?.throwIfAborted();
-    const cache = ctx.cache;
-    return new Promise((resolve, reject) => {
-        let done = false;
-        let reading = false;
-        let dirty = false;
-        let unsubscribe;
-        const finish = (value, error) => {
-            if (done)
-                return;
-            done = true;
-            clearTimeout(timer);
-            unsubscribe?.();
-            opts.signal?.removeEventListener("abort", abort);
-            if (error !== undefined)
-                reject(error);
-            else
-                resolve(value);
-        };
-        const abort = () => finish(null, opts.signal?.reason);
-        const timer = setTimeout(() => finish(null), opts.timeoutMs ?? 20_000);
-        const read = async () => {
-            dirty = true;
-            if (reading || done)
-                return;
-            reading = true;
-            try {
-                while (dirty && !done) {
-                    dirty = false;
-                    const hit = await cachedLyrics(ctx, keyOrRef);
-                    if (hit !== undefined)
-                        finish(hit);
-                }
-            }
-            catch (error) {
-                finish(null, error);
-            }
-            finally {
-                reading = false;
-            }
-        };
-        // 先订阅再读，避免首次读取期间的写入被漏掉。
-        const slots = candidateSlots(keyOrRef);
-        unsubscribe = cache.onChange((key) => {
-            if (key === null || slots.includes(key))
-                void read();
-        });
-        opts.signal?.addEventListener("abort", abort, { once: true });
-        if (opts.signal?.aborted)
-            abort();
-        else
-            void read();
-    });
 }
 // 这一首单独调的偏移（毫秒）：桌面卡片上的 − / + 调的是它，存在 data.json（清理缓存时保留）
 export async function trackOffset(ctx, key) {

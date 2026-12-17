@@ -1,4 +1,4 @@
-// Deskmate 2.0 的上下文类型，按 runner.ts 和 page-sdk.ts 定义。
+// Deskmate 插件接口 3.0 的上下文类型，按宿主的 plugins/runner.ts（命令的 ctx）和 plugins/page-sdk.ts（页面的 ctx）定义，只写这个插件用到的。
 
 export type Values = Record<string, boolean | number | string>;
 
@@ -25,65 +25,38 @@ export interface Theme {
 type Unsubscribe = () => void;
 
 interface Store {
-  get(): Promise<Record<string, unknown>>;
-  save(value: Record<string, unknown>): Promise<void>;
   read(key: string): Promise<unknown>;
   write(key: string, value: unknown): Promise<void>;
-  onChange(fn: (key: string | null) => void): Unsubscribe;
 }
 
-interface SharedContext {
+// 命令拿到的 ctx：每条命令一份，进程随时可能换新的，要留下来的只能写 data / cache。
+export interface CommandContext {
   id: string;
   apiVersion: string;
-  settings: {
-    get(): Values;
-    set(key: string, value: Values[string]): Promise<Values>;
-    onChange(fn: (values: Values) => void): Unsubscribe;
-  };
-  data: Store;
-  cache: Store & {
-    clear(): Promise<void>;
-    onCleared(fn: () => void): Unsubscribe;
-  };
-  media: {
-    now(): Promise<NowPlaying | null>;
-    onChange(fn: (np: NowPlaying | null, available: boolean) => void): Unsubscribe;
-    control(action: "play" | "pause" | "toggle" | "next" | "previous"): Promise<void>;
-    seek(positionMs: number): Promise<void>;
-    positionAt(np: Pick<NowPlaying, "positionMs" | "atMs" | "rate" | "durationMs">, nowMs?: number): number;
-  };
-  desktop: { open(card: string): Promise<void>; close(card: string): Promise<void> };
-  broadcast(topic: string, data: unknown): Promise<void>;
-  onMessage(topic: string, fn: (data: unknown) => void): Unsubscribe;
-}
-
-export interface BackendContext extends SharedContext {
-  dir: string;
   dataDir: string;
   cacheDir: string;
-  mode: "normal" | "test";
+  mode: "normal" | "dev" | "test";
+  // 超时、页面不等了：长命令看它停下
+  signal: AbortSignal;
   log(...args: unknown[]): void;
+  settings: { get(): Values };
+  data: Store;
+  cache: Store & { clear(): Promise<void> };
+  widgets: { update(widget: string, view: Record<string, unknown> | null): Promise<void> };
+  media: {
+    // 这台电脑读不到正在播放时抛错
+    now(): Promise<NowPlaying | null>;
+    positionAt(np: Pick<NowPlaying, "positionMs" | "atMs" | "rate" | "durationMs">, nowMs?: number): number;
+  };
   http: {
     fetch(
       url: string,
       init?: { method?: string; headers?: Record<string, string>; body?: string },
     ): Promise<{ status: number; headers: Record<string, string>; body: string; url: string }>;
   };
-  widgets: { update(widget: string, view: Record<string, unknown> | null): Promise<void> };
-  projects: { list(): Promise<{ id: string; name: string; path: string }[]> };
-  open(target: unknown, opts?: { session?: string; source?: string }): Promise<unknown>;
-  tools: {
-    register(specs: {
-      name: string;
-      run(args: Record<string, unknown>, call: unknown): unknown;
-    }[]): Promise<void>;
-  };
-  receipts: { handle(fn: (request: unknown) => unknown): Unsubscribe };
-  context: { provide(fn: (request: unknown) => unknown): Unsubscribe };
-  handle(method: string, fn: (params: unknown) => unknown): Unsubscribe;
-  onPresence(fn: (presence: { open: number; visible: number }) => void): Unsubscribe;
-  onDispose(fn: () => void | Promise<void>): Unsubscribe;
 }
+
+export type Command = (params: unknown, ctx: CommandContext) => Promise<unknown>;
 
 interface Frame {
   width: number;
@@ -92,14 +65,26 @@ interface Frame {
   mode?: "card" | "expanded";
 }
 
-export interface PageContext extends SharedContext {
-  view: { id: string; session: string; project: string } | undefined;
-  call<T = unknown>(method: string, params?: unknown): Promise<T>;
-  open(target: Record<string, unknown>, opts?: { session?: string }): Promise<unknown>;
-  onOpen(fn: (event: {
-    target: Record<string, unknown>;
-    source: "user" | "agent" | "follow";
-  }) => void): Unsubscribe;
+export interface PageContext {
+  id: string;
+  apiVersion: string;
+  settings: {
+    get(): Values;
+    set(key: string, value: Values[string]): Promise<Values>;
+    onChange(fn: (values: Values) => void): Unsubscribe;
+  };
+  data: Store;
+  cache: Store;
+  media: {
+    now(): Promise<NowPlaying | null>;
+    onChange(fn: (np: NowPlaying | null, available: boolean) => void): Unsubscribe;
+    control(action: "play" | "pause" | "toggle" | "next" | "previous"): Promise<void>;
+    seek(positionMs: number): Promise<void>;
+    positionAt(np: Pick<NowPlaying, "positionMs" | "atMs" | "rate" | "durationMs">, nowMs?: number): number;
+  };
+  desktop: { open(card: string): Promise<void>; close(card: string): Promise<void> };
+  // 跑这个插件的一条命令（main 导出的 commands 里的一个）；命令抛错这里就 throw
+  call<T = unknown>(command: string, params?: unknown): Promise<T>;
   theme(): Theme | undefined;
   onTheme(fn: (theme: Theme) => void): Unsubscribe;
   ui: {

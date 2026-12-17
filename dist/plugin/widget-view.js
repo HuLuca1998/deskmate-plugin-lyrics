@@ -1,0 +1,141 @@
+import { creditCount, lineIndexAt, previousLine, secondLine } from "./timeline.js";
+// 两个歌词组件的内容（插件接口 3.0，adr-034 §2.5）：一次交整首带时间的 lines，
+// Deskmate 按 positionMs + (现在 − atMs) × rate 自己挑当前句、上下句并逐字填色，插件不再按句推。
+// 偏移折进交出去的时间里（startMs 减去偏移），positionMs 是播放器的真实进度。
+export const WIDGET_PLAYER = "two-lines";
+export const WIDGET_TRANSPARENT = "transparent-lyrics";
+// Deskmate 收组件内容的上限（server contract/plugins/info.ts WIDGET_VIEW_MAX_BYTES，按 JSON 字符数算），
+// 超了整份不收；这里留几 KB 余量给 transparent / controls 这些字段。
+export const VIEW_BUDGET = 60_000;
+// 同 Deskmate client/src/widgets/read-view.ts：整首最多几句、一句最长几个字、一句最多几个逐字时间
+const MAX_LINES = 400;
+const MAX_TEXT = 500;
+const MAX_WORDS = 200;
+const clip = (s) => (s.length > MAX_TEXT ? s.slice(0, MAX_TEXT) : s);
+const shift = (ms, offsetMs) => Math.max(0, Math.round(ms - offsetMs));
+// 一个字的时间整体挪偏移；太多字的句子宿主不收，就只留句级
+function shiftWords(line, offsetMs) {
+    if (!line.words?.length || line.words.length > MAX_WORDS)
+        return undefined;
+    return line.words.map((w) => {
+        const startMs = shift(w.startMs, offsetMs);
+        return { text: clip(w.text), startMs, endMs: Math.max(startMs, shift(w.endMs, offsetMs)) };
+    });
+}
+/**
+ * 整首歌词 → 交给宿主的 lines。和 2.x 按句推时显示的一样：
+ * 第一句之前、开头的署名行（词：某某）、中间的空行都显示歌名（title）；连着的几句歌名并成一句。
+ */
+export function timedLines(lines, title, offsetMs, second) {
+    const credits = creditCount(lines);
+    const name = clip(title);
+    const out = [];
+    const add = (i, line) => {
+        const text = i >= credits ? (line?.text ?? "") : "";
+        const real = text.trim() !== "";
+        const last = out.at(-1);
+        if (!real && last?.filler)
+            return;
+        const startMs = Math.max(last?.startMs ?? 0, line ? shift(line.startMs, offsetMs) : 0);
+        // 同一时刻开头的上一句是补的歌名：用不着它
+        if (last?.filler && last.startMs === startMs) {
+            out.pop();
+        }
+        const words = real && line ? shiftWords(line, offsetMs) : undefined;
+        out.push({
+            text: real ? clip(text) : name,
+            startMs,
+            ...(words ? { words } : {}),
+            want: secondLine(lines, Math.max(i, credits - 1), second) ?? "",
+            above: (i > credits && previousLine(lines, i, credits)) || "",
+            filler: !real,
+        });
+    };
+    add(-1, undefined);
+    lines.forEach((line, i) => add(i, line));
+    // 宿主默认把 lines 里的上一句、下一句当上下两行；要的不一样（译文、跳过空行和歌名）才写 prev / next
+    return out.map(({ want, above, filler: _, ...line }, j) => ({
+        ...line,
+        ...(above === (out[j - 1]?.text ?? "") ? {} : { prev: clip(above) }),
+        ...(want === (out[j + 1]?.text ?? "") ? {} : { next: clip(want) }),
+    }));
+}
+// 现在唱到第几句（宿主同一种挑法：起点不晚于 posMs 的最后一句）
+function indexAt(lines, posMs) {
+    let found = 0;
+    for (let j = 0; j < lines.length; j++) {
+        if ((lines[j]?.startMs ?? 0) <= posMs)
+            found = j;
+        else
+            break;
+    }
+    return found;
+}
+const size = (v) => JSON.stringify(v).length;
+// 超过宿主上限时的降级，一步比一步省：
+// ① 整首都带逐字；② 当前句之前的不带逐字（往后放用不着，往回拖进度宿主会再跑一次命令）；
+// ③ 都只留句级；④ 从上一句起往后截到放得下。每一步都不超过 400 句（从上一句起截）。
+export function fitLines(base, lines, current, budget = VIEW_BUDGET) {
+    const from = Math.max(0, Math.min(current - 1, lines.length - MAX_LINES));
+    const capped = lines.length > MAX_LINES ? lines.slice(from, from + MAX_LINES) : [...lines];
+    const cur = current - (lines.length > MAX_LINES ? from : 0);
+    const fits = (list) => size({ ...base, lines: list }) <= budget;
+    if (fits(capped))
+        return capped;
+    const bare = ({ words: _, ...line }) => line;
+    const ahead = capped.map((line, j) => (j < cur ? bare(line) : line));
+    if (fits(ahead))
+        return ahead;
+    const plain = capped.map(bare);
+    if (fits(plain))
+        return plain;
+    const start = Math.max(0, cur - 1);
+    let used = size({ ...base, lines: [] });
+    const kept = [];
+    for (const line of plain.slice(start)) {
+        const n = size(line) + (kept.length ? 1 : 0);
+        if (used + n > budget)
+            break;
+        used += n;
+        kept.push(line);
+    }
+    return kept;
+}
+function positionAt(np, now) {
+    const p = np.positionMs + Math.max(0, now - np.atMs) * np.rate;
+    return Math.max(0, Math.round(np.durationMs !== undefined ? Math.min(p, np.durationMs) : p));
+}
+/**
+ * 正在放的这首交给「音乐与歌词」的样子；透明歌词在它上面加 transparent（暂停时另交空的，见 main.ts）。
+ * lyrics 是 null（没查到、还在查、纯文本）时只交歌名一句，和 2.x 一样。
+ */
+export function lyricsView(np, lyrics, settings, extraMs, now) {
+    const offsetMs = settings.offsetMs + extraMs;
+    const title = np.artist ? `${np.title} — ${np.artist}` : np.title;
+    const positionMs = positionAt(np, now);
+    const clock = {
+        // 太长的宿主不收（会连整份一起丢），就不带，退回用下面的进度
+        ...(np.trackKey.length <= MAX_TEXT ? { trackKey: np.trackKey } : {}),
+        positionMs,
+        atMs: now,
+        rate: np.playing ? Math.max(0, np.rate) : 0,
+    };
+    const source = lyrics?.synced ? lyrics.lines : [];
+    if (!source.length)
+        return { shape: "lyrics", line: { text: clip(title) }, ...clock };
+    const timed = timedLines(source, title, offsetMs, settings.second);
+    const current = indexAt(timed, positionMs);
+    const at = timed[current];
+    // 署名行之前的上一句、第二行：照 2.x 的算法（宿主有 lines 时自己挑，这几项只是给第一眼）
+    const index = lineIndexAt(source, positionMs + offsetMs);
+    const credits = creditCount(source);
+    const prev = index > credits ? previousLine(source, index, credits) : undefined;
+    const base = {
+        shape: "lyrics",
+        line: { text: at?.text ?? clip(title), ...(at?.words ? { words: at.words } : {}) },
+        ...(prev ? { prev: clip(prev) } : {}),
+        next: clip(secondLine(source, Math.max(index, credits - 1), settings.second) ?? ""),
+        ...clock,
+    };
+    return { ...base, lines: fitLines(base, timed, current) };
+}
