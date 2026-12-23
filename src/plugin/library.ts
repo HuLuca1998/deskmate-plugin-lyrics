@@ -179,6 +179,14 @@ export async function cachedLyrics(
   return undefined;
 }
 
+// 歌词源没问成（不是查无）：页面据此显示「没查成，再试一次」，组件照没有歌词处理、下次触发再查
+export class LyricsUnreachable extends Error {
+  constructor() {
+    super("lyrics sources unreachable");
+    this.name = "LyricsUnreachable";
+  }
+}
+
 // 命令里查词并写入隔离缓存，手动刷新时跳过缓存。
 export async function loadLyrics(
   ctx: Pick<CommandContext, "data" | "cache" | "http">,
@@ -190,6 +198,7 @@ export async function loadLyrics(
     const hit = await cachedLyrics(ctx, np);
     if (hit !== undefined) return hit;
   }
+  const stats = { failed: 0 };
   const result = await searchLyrics(
     {
       title: np.title,
@@ -197,10 +206,12 @@ export async function loadLyrics(
       ...(np.album ? { album: np.album } : {}),
       ...(np.durationMs ? { durationMs: np.durationMs } : {}),
     },
-    { http: hostHttp(ctx), sources, ...(opts.signal ? { signal: opts.signal } : {}) },
+    { http: hostHttp(ctx), sources, stats, ...(opts.signal ? { signal: opts.signal } : {}) },
   );
   opts.signal?.throwIfAborted();
   const lyrics = result?.lyrics ?? null;
+  // 一无所获而且有请求没问成（断网、超时、限流）：不是「查无」，不写缓存，不然这首 30 分钟内都显示没找到
+  if (lyrics === null && stats.failed > 0) throw new LyricsUnreachable();
   const entry: Cached = { lyrics, at: Date.now() };
   await ensureMigrated(ctx);
   await writeCacheSlot(ctx, primarySlot(np), entry, opts.maxCached ?? MAX_CACHED);

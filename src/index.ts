@@ -3,7 +3,7 @@
 // 编排对应 Yudaotor/lyrimuse 的 lyrimuse-engine/enrich.go（各源并发、收齐后统一打分挑冠军），
 // 只保留核心：没有缓存、重试轮、跨源共识与印证。
 
-import type { HttpFn, SourceContext } from "./http.ts";
+import type { HttpFn, SearchStats, SourceContext } from "./http.ts";
 import {
   isCreditOnlyLrc, scoreCandidate, usableWordTiming, type LyricsPayload, type LyricSource, type SongCandidate,
 } from "./match.ts";
@@ -25,7 +25,15 @@ export interface SearchOptions {
   http: HttpFn;
   sources?: SourceName[];
   signal?: AbortSignal;
+  // 给了就往里记这一次有几个请求没问成（连不上、超时、限流）；一无所获时调用方据此不把它当「查无」
+  stats?: SearchStats;
+  // 单个请求、单个源各最多等多久（毫秒），测试里调小
+  requestTimeoutMs?: number;
+  sourceTimeoutMs?: number;
 }
+
+// 一个源里要串行试几个主机、搜完再取词：整个源也限时，超了按这一源没结果算，不拖着别的源
+export const SOURCE_TIMEOUT_MS = 15_000;
 
 export interface SearchResult {
   lyrics: Lyrics;
@@ -54,7 +62,28 @@ function isAbort(e: unknown): boolean {
   return (e as { name?: string } | undefined)?.name === "AbortError";
 }
 
-async function runSource(src: LyricSource, track: Track, ctx: SourceContext, order: number): Promise<Scored[]> {
+async function runSource(
+  src: LyricSource,
+  track: Track,
+  ctx: SourceContext,
+  order: number,
+  limitMs: number,
+): Promise<Scored[]> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<Scored[]>((resolve) => {
+    timer = setTimeout(() => {
+      if (ctx.stats) ctx.stats.failed += 1;
+      resolve([]);
+    }, limitMs);
+  });
+  try {
+    return await Promise.race([fetchSource(src, track, ctx, order), late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function fetchSource(src: LyricSource, track: Track, ctx: SourceContext, order: number): Promise<Scored[]> {
   const out: Scored[] = [];
   try {
     const cands = await src.search(track, ctx);
@@ -115,9 +144,15 @@ export function buildLyrics(source: SourceName, songId: string, payload: LyricsP
 // 选择顺序：带时间戳且打分 ≥ 1 的里取分最高（逐字 +400，所以同等条件下逐字 > 逐行），同分按 sources 的先后；
 // 一份带时间戳的都没有时，才退到歌名、歌手都对得上的纯文本歌词。
 export async function searchLyrics(track: Track, opts: SearchOptions): Promise<SearchResult | undefined> {
-  const ctx: SourceContext = opts.signal ? { http: opts.http, signal: opts.signal } : { http: opts.http };
+  const ctx: SourceContext = {
+    http: opts.http,
+    ...(opts.signal ? { signal: opts.signal } : {}),
+    ...(opts.stats ? { stats: opts.stats } : {}),
+    ...(opts.requestTimeoutMs ? { timeoutMs: opts.requestTimeoutMs } : {}),
+  };
   const names = opts.sources ?? [...allSources];
-  const results = (await Promise.all(names.map((n, i) => runSource(registry[n], track, ctx, i)))).flat();
+  const limit = opts.sourceTimeoutMs ?? SOURCE_TIMEOUT_MS;
+  const results = (await Promise.all(names.map((n, i) => runSource(registry[n], track, ctx, i, limit)))).flat();
   opts.signal?.throwIfAborted();
 
   const synced = results.filter((r) => r.score > 0).sort((a, b) => b.score - a.score || a.order - b.order);

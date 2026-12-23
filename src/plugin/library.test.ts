@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Lyrics } from "../model.ts";
 import type { CommandContext, NowPlaying } from "./deskmate.ts";
-import { cachedLyrics, saveTrackOffset, songSlot, trackOffset, trackSlot } from "./library.ts";
+import { cachedLyrics, loadLyrics, saveTrackOffset, songSlot, trackOffset, trackSlot } from "./library.ts";
 
 const CACHE_KEY_RE = /^[A-Za-z0-9_.:-]{1,128}$/;
 
@@ -112,4 +112,39 @@ test("这一首的偏移存在 data.json，清空 ctx.cache 后偏移不受影�
   await ctx.cache.clear();
   assert.equal(await trackOffset(ctx, "k"), 300);
   assert.equal(await cachedLyrics(ctx, "k"), undefined);
+});
+
+/** 这个 promise 抛的错叫什么名字；没抛回 undefined */
+const failure = (p: Promise<unknown>): Promise<string | undefined> =>
+  p.then(
+    () => undefined,
+    (e: unknown) => (e as { name?: string }).name,
+  );
+
+test("歌词源没问成（断网）：抛 LyricsUnreachable、不写缓存，下次照样去查；对面明说没有才记成查无", async () => {
+  const playing = { trackKey: "k1", title: "测试曲", artist: "歌手", playing: true } as unknown as NowPlaying;
+  const { ctx, cacheStore } = fakeCtx();
+  let asked = 0;
+  const offline = {
+    ...ctx,
+    http: {
+      fetch: async () => {
+        asked += 1;
+        throw new Error("ENOTFOUND");
+      },
+    },
+  } as unknown as Pick<CommandContext, "data" | "cache" | "http">;
+  assert.equal(await failure(loadLyrics(offline, playing, ["lrclib"])), "LyricsUnreachable");
+  assert.equal(await cachedLyrics(ctx, playing), undefined, "没写「查无」的缓存");
+  const before = asked;
+  assert.equal(await failure(loadLyrics(offline, playing, ["lrclib"])), "LyricsUnreachable");
+  assert.ok(asked > before, "第二次照样去查");
+
+  const none = {
+    ...ctx,
+    http: { fetch: async () => ({ status: 404, headers: {}, body: "" }) },
+  } as unknown as Pick<CommandContext, "data" | "cache" | "http">;
+  assert.equal(await loadLyrics(none, playing, ["lrclib"]), null);
+  assert.equal(await cachedLyrics(ctx, playing), null, "真的查无才记下来");
+  assert.ok(Object.keys(cacheStore).length > 0);
 });

@@ -12,7 +12,7 @@ import { anyArtistMatches, lyricTitleAccepted, searchTitleVariants, versionTagsM
 import { isTimedLrc } from "../parse/lrc.ts";
 
 // LRCLIB 的使用规范要求带能标识调用方的 User-Agent。这里给一个通用的；宿主代发请求时可以换成自己的。
-const headers = { "User-Agent": "lyrics-data-layer/0.1 (+https://lrclib.net)" };
+const headers = { "User-Agent": "deskmate-plugin-lyrics/0.7 (+https://github.com/HuLuca1998/deskmate-plugin-lyrics)" };
 
 export interface LrclibItem {
   id?: number;

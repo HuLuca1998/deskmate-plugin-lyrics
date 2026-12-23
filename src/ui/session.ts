@@ -9,7 +9,7 @@ import { type LyricsSettings, readSettings } from "../plugin/settings.ts";
 // 连点 − / + 时，停手这么久再让组件换上新偏移
 const NUDGE_SYNC_MS = 400;
 
-export type LyricsState = "idle" | "loading" | "ready" | "missing" | "unavailable";
+export type LyricsState = "idle" | "loading" | "ready" | "missing" | "error" | "unavailable";
 
 export class Session {
   readonly ctx: PageContext;
@@ -90,7 +90,8 @@ export class Session {
       this.state = lyrics?.lines.length ? "ready" : "missing";
     } catch {
       if (this.search !== ac) return;
-      this.state = "missing";
+      // 命令抛错是没查成（歌词源连不上、超时），不是这首没有歌词
+      this.state = "error";
     }
     this.emit();
   }

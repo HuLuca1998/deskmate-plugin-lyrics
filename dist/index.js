@@ -13,6 +13,8 @@ export { parseLrc } from "./parse/lrc.js";
 export { parseYrc } from "./parse/yrc.js";
 export { parseQrc } from "./parse/qrc.js";
 export { decryptQrc } from "./crypto/des3.js";
+// 一个源里要串行试几个主机、搜完再取词：整个源也限时，超了按这一源没结果算，不拖着别的源
+export const SOURCE_TIMEOUT_MS = 15_000;
 const registry = { netease: neteaseSource, qq: qqSource, lrclib: lrclibSource };
 // 每个源最多为几条候选取歌词：排第一的取回来不能用（没词、只有署名）时再试下一条，不无限往下翻。
 const maxFetchPerSource = 2;
@@ -21,7 +23,23 @@ const translationToleranceMs = 700;
 function isAbort(e) {
     return e?.name === "AbortError";
 }
-async function runSource(src, track, ctx, order) {
+async function runSource(src, track, ctx, order, limitMs) {
+    let timer;
+    const late = new Promise((resolve) => {
+        timer = setTimeout(() => {
+            if (ctx.stats)
+                ctx.stats.failed += 1;
+            resolve([]);
+        }, limitMs);
+    });
+    try {
+        return await Promise.race([fetchSource(src, track, ctx, order), late]);
+    }
+    finally {
+        clearTimeout(timer);
+    }
+}
+async function fetchSource(src, track, ctx, order) {
     const out = [];
     try {
         const cands = await src.search(track, ctx);
@@ -90,9 +108,15 @@ export function buildLyrics(source, songId, payload) {
 // 选择顺序：带时间戳且打分 ≥ 1 的里取分最高（逐字 +400，所以同等条件下逐字 > 逐行），同分按 sources 的先后；
 // 一份带时间戳的都没有时，才退到歌名、歌手都对得上的纯文本歌词。
 export async function searchLyrics(track, opts) {
-    const ctx = opts.signal ? { http: opts.http, signal: opts.signal } : { http: opts.http };
+    const ctx = {
+        http: opts.http,
+        ...(opts.signal ? { signal: opts.signal } : {}),
+        ...(opts.stats ? { stats: opts.stats } : {}),
+        ...(opts.requestTimeoutMs ? { timeoutMs: opts.requestTimeoutMs } : {}),
+    };
     const names = opts.sources ?? [...allSources];
-    const results = (await Promise.all(names.map((n, i) => runSource(registry[n], track, ctx, i)))).flat();
+    const limit = opts.sourceTimeoutMs ?? SOURCE_TIMEOUT_MS;
+    const results = (await Promise.all(names.map((n, i) => runSource(registry[n], track, ctx, i, limit)))).flat();
     opts.signal?.throwIfAborted();
     const synced = results.filter((r) => r.score > 0).sort((a, b) => b.score - a.score || a.order - b.order);
     for (const r of synced) {

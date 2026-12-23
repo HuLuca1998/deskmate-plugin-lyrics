@@ -86,7 +86,8 @@ export class Session {
         catch {
             if (this.search !== ac)
                 return;
-            this.state = "missing";
+            // 命令抛错是没查成（歌词源连不上、超时），不是这首没有歌词
+            this.state = "error";
         }
         this.emit();
     }

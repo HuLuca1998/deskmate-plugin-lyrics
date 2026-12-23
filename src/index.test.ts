@@ -124,3 +124,37 @@ test("取消信号：请求途中取消，不等还挂着的源就立刻抛出",
   const outcome = await Promise.race([pending.then(() => "resolved", (e: unknown) => (e as Error).name), timeout]);
   assert.equal(outcome, "AbortError");
 });
+
+test("一个源连上了不回：到时限按这一源没结果算，别的源拿到的歌词照样回来", async () => {
+  clearQqSession();
+  const http = (req: HttpRequest): Promise<HttpResponse> =>
+    req.url.includes("163.com") ? new Promise(() => {}) : fakeHttp(allRoutes).http(req);
+  const stats = { failed: 0 };
+  const started = Date.now();
+  const res = await searchLyrics(track, { http, stats, requestTimeoutMs: 40, sourceTimeoutMs: 400 });
+  assert.equal(res?.lyrics.source, "lrclib");
+  assert.ok(Date.now() - started < 2000, "没等到宿主的 60 秒");
+  assert.ok(stats.failed > 0, "挂住的那次记成没问成");
+});
+
+test("全都没问成和真的查无分得清：断网、限流记进 stats，对面明说没有的不记", async () => {
+  clearQqSession();
+  const down = { failed: 0 };
+  const offline = async (): Promise<HttpResponse> => {
+    throw new Error("ENOTFOUND");
+  };
+  assert.equal(await searchLyrics(track, { http: offline, stats: down }), undefined);
+  assert.ok(down.failed > 0);
+
+  clearQqSession();
+  const limited = { failed: 0 };
+  const busy = async (): Promise<HttpResponse> => ({ status: 429, headers: {}, body: "" });
+  assert.equal(await searchLyrics(track, { http: busy, sources: ["lrclib"], stats: limited }), undefined);
+  assert.ok(limited.failed > 0);
+
+  clearQqSession();
+  const none = { failed: 0 };
+  const empty = async (): Promise<HttpResponse> => ({ status: 404, headers: {}, body: "" });
+  assert.equal(await searchLyrics(track, { http: empty, sources: ["lrclib"], stats: none }), undefined);
+  assert.equal(none.failed, 0);
+});

@@ -8,7 +8,7 @@ import { sourceDurationFits } from "../match.js";
 import { anyArtistMatches, lyricTitleAccepted, searchTitleVariants, versionTagsMismatch } from "../names.js";
 import { isTimedLrc } from "../parse/lrc.js";
 // LRCLIB 的使用规范要求带能标识调用方的 User-Agent。这里给一个通用的；宿主代发请求时可以换成自己的。
-const headers = { "User-Agent": "lyrics-data-layer/0.1 (+https://lrclib.net)" };
+const headers = { "User-Agent": "deskmate-plugin-lyrics/0.7 (+https://github.com/HuLuca1998/deskmate-plugin-lyrics)" };
 // lrclibDurationParam（lrclib.go）：服务端只收 1～3600 秒，超出范围回 400，不在范围里就不带。
 // 带上之后服务端只认时长 ±2 秒内的记录；不带时它按名字取最早入库的那条，常是旧的纯文本条目或别的版本。
 export function durationParam(durationMs) {
