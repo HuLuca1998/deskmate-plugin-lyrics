@@ -39,9 +39,9 @@ const offsetText = el("span", "offset");
 const offset = el("div", "pill");
 offset.append(
   el("span", "label", t().offset),
-  iconButton("minus", t().earlier, () => void s.nudge(-100)),
+  iconButton("minus", t().later, () => void s.nudge(-100)),
   offsetText,
-  iconButton("plus", t().later, () => void s.nudge(100)),
+  iconButton("plus", t().earlier, () => void s.nudge(100)),
 );
 const controls = el("footer", "controls");
 controls.append(play, offset);

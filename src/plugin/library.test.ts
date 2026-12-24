@@ -148,3 +148,41 @@ test("歌词源没问成（断网）：抛 LyricsUnreachable、不写缓存，�
   assert.equal(await cachedLyrics(ctx, playing), null, "真的查无才记下来");
   assert.ok(Object.keys(cacheStore).length > 0);
 });
+
+test("重新找歌词这次没查到：原来那份好的留着并交回去，不拿「没有」盖掉它", async () => {
+  const playing = {
+    trackKey: "k9",
+    title: "测试曲",
+    artist: "歌手",
+    album: "专辑",
+    durationMs: 40_000,
+    playing: true,
+  } as unknown as NowPlaying;
+  const { ctx } = fakeCtx();
+  const good = {
+    ...ctx,
+    http: {
+      fetch: async () => ({
+        status: 200,
+        headers: {},
+        body: JSON.stringify({
+          id: 3,
+          trackName: "测试曲",
+          artistName: "歌手",
+          albumName: "专辑",
+          duration: 40,
+          syncedLyrics: "[00:01.00]第一句\n[00:10.00]第二句\n[00:20.00]第三句\n[00:38.00]第四句",
+        }),
+      }),
+    },
+  } as unknown as Pick<CommandContext, "data" | "cache" | "http">;
+  const first = await loadLyrics(good, playing, ["lrclib"]);
+  assert.ok(first && first.lines.length > 0);
+  const none = { ...ctx, http: { fetch: async () => ({ status: 404, headers: {}, body: "" }) } } as unknown as Pick<
+    CommandContext,
+    "data" | "cache" | "http"
+  >;
+  const again = await loadLyrics(none, playing, ["lrclib"], { fresh: true });
+  assert.deepEqual(again, first, "交回原来那份");
+  assert.deepEqual(await cachedLyrics(ctx, playing), first, "缓存里还是原来那份");
+});

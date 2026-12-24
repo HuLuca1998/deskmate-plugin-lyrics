@@ -158,3 +158,17 @@ test("全都没问成和真的查无分得清：断网、限流记进 stats，�
   assert.equal(await searchLyrics(track, { http: empty, sources: ["lrclib"], stats: none }), undefined);
   assert.equal(none.failed, 0);
 });
+
+test("没问成的几种常见样子都记数：403、回 200 却是认证页、网易云把限流写在 body 的 code 里", async () => {
+  for (const [name, reply, sources] of [
+    ["403", { status: 403, headers: {}, body: "" }, ["lrclib"]],
+    ["captive portal", { status: 200, headers: {}, body: "<html>login</html>" }, ["lrclib"]],
+    ["netease code 405", { status: 200, headers: {}, body: '{"result":{},"code":405}' }, ["netease"]],
+  ] as const) {
+    clearQqSession();
+    const stats = { failed: 0 };
+    const res = await searchLyrics(track, { http: async () => reply, sources: [...sources], stats });
+    assert.equal(res, undefined, name);
+    assert.ok(stats.failed > 0, `${name} 应该算没问成`);
+  }
+});

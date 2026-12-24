@@ -57,7 +57,7 @@ const offsetText = el("span", "offset");
 const pillNav = el("div", "pill");
 pillNav.append(locateBtn, iconButton("refresh", t().refresh, () => void s.track(true)), trBtn);
 const pillOffset = el("div", "pill");
-pillOffset.append(iconButton("minus", t().earlier, () => void s.nudge(-100)), offsetText, iconButton("plus", t().later, () => void s.nudge(100)));
+pillOffset.append(iconButton("minus", t().later, () => void s.nudge(-100)), offsetText, iconButton("plus", t().earlier, () => void s.nudge(100)));
 const dock = el("footer", "dock");
 dock.append(pillOffset, pillNav);
 const stage = el("div", "stage");

@@ -75,9 +75,9 @@ pillNav.append(locateBtn, iconButton("refresh", t().refresh, () => void s.track(
 
 const pillOffset = el("div", "pill");
 pillOffset.append(
-  iconButton("minus", t().earlier, () => void s.nudge(-100)),
+  iconButton("minus", t().later, () => void s.nudge(-100)),
   offsetText,
-  iconButton("plus", t().later, () => void s.nudge(100)),
+  iconButton("plus", t().earlier, () => void s.nudge(100)),
 );
 
 const dock = el("footer", "dock");

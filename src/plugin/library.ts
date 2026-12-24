@@ -212,6 +212,11 @@ export async function loadLyrics(
   const lyrics = result?.lyrics ?? null;
   // 一无所获而且有请求没问成（断网、超时、限流）：不是「查无」，不写缓存，不然这首 30 分钟内都显示没找到
   if (lyrics === null && stats.failed > 0) throw new LyricsUnreachable();
+  // 主人点「重新找歌词」想换一份，这次却没查到：原来那份好的留着，不拿「没有」把它盖掉
+  if (lyrics === null && opts.fresh) {
+    const had = await cachedLyrics(ctx, np).catch(() => undefined);
+    if (had) return had;
+  }
   const entry: Cached = { lyrics, at: Date.now() };
   await ensureMigrated(ctx);
   await writeCacheSlot(ctx, primarySlot(np), entry, opts.maxCached ?? MAX_CACHED);

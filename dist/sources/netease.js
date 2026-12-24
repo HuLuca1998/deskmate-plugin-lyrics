@@ -18,8 +18,12 @@ async function get(ctx, url) {
     if (!data || typeof data !== "object")
         return undefined;
     const code = data.code;
-    if (typeof code === "number" && code !== 0 && code !== 200)
+    if (typeof code === "number" && code !== 0 && code !== 200) {
+        // 被限流：记成没问成，不然一无所获时会被当成「查无」缓存 30 分钟
+        if (ctx.stats)
+            ctx.stats.failed += 1;
         return undefined;
+    }
     return data;
 }
 // search/get 一类（artists / album / duration）和 cloudsearch（ar / al / dt）两种字段名归一（neteaseSearchSongs）。

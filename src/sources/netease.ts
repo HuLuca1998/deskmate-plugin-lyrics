@@ -22,7 +22,11 @@ async function get(ctx: SourceContext, url: string): Promise<Record<string, unkn
   const data = await requestJson(ctx, { url, headers });
   if (!data || typeof data !== "object") return undefined;
   const code = (data as { code?: unknown }).code;
-  if (typeof code === "number" && code !== 0 && code !== 200) return undefined;
+  if (typeof code === "number" && code !== 0 && code !== 200) {
+    // 被限流：记成没问成，不然一无所获时会被当成「查无」缓存 30 分钟
+    if (ctx.stats) ctx.stats.failed += 1;
+    return undefined;
+  }
   return data as Record<string, unknown>;
 }
 

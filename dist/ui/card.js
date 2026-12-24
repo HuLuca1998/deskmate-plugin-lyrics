@@ -27,7 +27,7 @@ const play = el("div", "pill");
 play.append(iconButton("prev", t().prev, () => void s.ctx.media.control("previous")), playBtn, iconButton("next", t().next, () => void s.ctx.media.control("next")));
 const offsetText = el("span", "offset");
 const offset = el("div", "pill");
-offset.append(el("span", "label", t().offset), iconButton("minus", t().earlier, () => void s.nudge(-100)), offsetText, iconButton("plus", t().later, () => void s.nudge(100)));
+offset.append(el("span", "label", t().offset), iconButton("minus", t().later, () => void s.nudge(-100)), offsetText, iconButton("plus", t().earlier, () => void s.nudge(100)));
 const controls = el("footer", "controls");
 controls.append(play, offset);
 const progressFill = el("div", "progress-fill");

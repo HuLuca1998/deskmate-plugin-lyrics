@@ -28,15 +28,19 @@ export async function request(ctx, req) {
 // 取 JSON；非 200 或解不开都当没问成，返回 undefined。各源都按「没问成 ≠ 查无」区分，调用方据此换路。
 export async function requestJson(ctx, req) {
     const res = await request(ctx, req);
-    // 限流和对面出错是没问成；404 这类是对面明说没有
-    if ((res.status === 429 || res.status >= 500) && ctx.stats)
-        ctx.stats.failed += 1;
-    if (res.status !== 200)
+    // 只有 404 是对面明说没有；别的状态（403 风控、429 限流、5xx、302 到认证页）都是没问成
+    if (res.status !== 200) {
+        if (res.status !== 404 && ctx.stats)
+            ctx.stats.failed += 1;
         return undefined;
+    }
     try {
         return JSON.parse(res.body);
     }
     catch {
+        // 回了 200 却不是 JSON（公司网、酒店网的认证页、被劫持的页面）：也是没问成
+        if (ctx.stats)
+            ctx.stats.failed += 1;
         return undefined;
     }
 }
