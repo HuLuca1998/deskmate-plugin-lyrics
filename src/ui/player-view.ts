@@ -1,8 +1,8 @@
 import { clock, creditCount, lineByKey, lineIndexAt, seekByKey, wordsPending } from "../plugin/timeline.ts";
-import { icon, LinePainter, lineEl, setImage, texts } from "./dom.ts";
+import { icon, LinePainter, lineEl, setImage, setNote, texts } from "./dom.ts";
 import { frameLoop, nextWake } from "./loop.ts";
 import { applyPalette, inkOf, paletteOf } from "./palette.ts";
-import type { Session } from "./session.ts";
+import { matchedLabel, noteKey, type Session } from "./session.ts";
 
 // 菜单页（menu.ts）与桌面大窗口（stage.ts）共用的滚动歌词播放器逻辑：
 // 进度条 WAAPI 推演、封面淡出淡入切换、景深滚动、滚轮浏览 3.5s 归位、逐字填色帧循环。
@@ -76,7 +76,7 @@ export interface PlayerViewOptions {
   lyricsBox: HTMLElement;
   scroll: HTMLElement;
   hint: HTMLElement;
-  // 歌词照常显示着的时候旁边那句小字（正在重新找、没找到别的、播放器没响应）
+  // 歌词照常显示着的时候旁边那句小字（正在重新找、没找到别的、播放器没响应、可能不是这个版本）
   note: HTMLElement;
   locateBtn: HTMLButtonElement;
   browsingTargets: HTMLElement[];
@@ -328,7 +328,7 @@ export function mountPlayerView(opts: PlayerViewOptions): PlayerViewHandle {
     playBtn.title = np?.playing ? t().pause : t().play;
     playBtn.setAttribute("aria-label", playBtn.title);
     hint.textContent = s.state === "ready" ? "" : t()[s.state];
-    note.textContent = s.notice ? t()[s.notice] : "";
+    setNote(note, t(), noteKey(s), matchedLabel(s.lyrics?.matched));
     if (s.lyrics !== shownLyrics) {
       shownLyrics = s.lyrics;
       current = -2;

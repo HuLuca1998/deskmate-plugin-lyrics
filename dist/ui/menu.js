@@ -1,6 +1,7 @@
 import { el, icon, iconButton, showFatal, texts } from "./dom.js";
 import { mountPlayerView } from "./player-view.js";
 import { Session } from "./session.js";
+import { lyricTools } from "./tools.js";
 // 菜单页：左边封面、歌名、进度、播放控制，右边滚动歌词，当前句逐字填色，背景是封面糊开的颜色。
 // 面板窄了（< 560px）只留歌词和一行小抬头。没有时间轴的歌词是一张普通的能滚动的列表。
 const s = await Session.start().catch((e) => {
@@ -41,9 +42,11 @@ const hint = el("div", "hint");
 const lyricsBox = el("section", "lyrics");
 lyricsBox.append(scroll, hint);
 let view;
-const locateBtn = iconButton("locate", t().locate, () => view?.snapToLive(false));
+// 右下角的工具胶囊：回到正在唱的、重新找、译文开关、这一首的偏移（和桌面大窗口同一套）
+const kit = lyricTools(s, t, () => view);
+const { locateBtn } = kit;
 const tools = el("div", "tools");
-tools.append(locateBtn, iconButton("refresh", t().refresh, () => void s.refresh()));
+tools.append(locateBtn, kit.refreshBtn, kit.trBtn, el("span", "sep"), ...kit.offset);
 const layout = el("main", "layout");
 layout.append(side, lyricsBox);
 document.body.append(bg, layout, tools);
@@ -65,4 +68,5 @@ view = mountPlayerView({
     note,
     locateBtn,
     browsingTargets: [lyricsBox],
+    onRender: kit.sync,
 });

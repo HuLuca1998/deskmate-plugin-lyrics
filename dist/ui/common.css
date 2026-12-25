@@ -71,6 +71,9 @@ body {
 /* 歌词照常显示着时旁边那句小字（正在重新找、没找到别的、播放器没响应、可能不是这个版本）：空着不占位置 */
 .note { font-size: 11.5px; color: var(--ink-soft); }
 .note:empty { display: none; }
+/* 译文开关（菜单页、大窗口右下的那个按钮）：关着时不占位置；按钮淡下去，状态另写在 aria-pressed 上 */
+body[data-hide-tr="1"] .line .tr { display: none; }
+.btn[aria-pressed="false"] { opacity: 0.45; }
 /* 页面起不来时的那一句（dom.ts showFatal）：这时候多半没连上宿主、主题变量没到，自己带底色，别成了透明底上的字 */
 .fatal {
   position: fixed;

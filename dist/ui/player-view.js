@@ -1,7 +1,8 @@
 import { clock, creditCount, lineByKey, lineIndexAt, seekByKey, wordsPending } from "../plugin/timeline.js";
-import { icon, LinePainter, lineEl, setImage, texts } from "./dom.js";
+import { icon, LinePainter, lineEl, setImage, setNote, texts } from "./dom.js";
 import { frameLoop, nextWake } from "./loop.js";
 import { applyPalette, inkOf, paletteOf } from "./palette.js";
+import { matchedLabel, noteKey } from "./session.js";
 // 菜单页（menu.ts）与桌面大窗口（stage.ts）共用的滚动歌词播放器逻辑：
 // 进度条 WAAPI 推演、封面淡出淡入切换、景深滚动、滚轮浏览 3.5s 归位、逐字填色帧循环。
 const BROWSE_MS = 3_500;
@@ -297,7 +298,7 @@ export function mountPlayerView(opts) {
         playBtn.title = np?.playing ? t().pause : t().play;
         playBtn.setAttribute("aria-label", playBtn.title);
         hint.textContent = s.state === "ready" ? "" : t()[s.state];
-        note.textContent = s.notice ? t()[s.notice] : "";
+        setNote(note, t(), noteKey(s), matchedLabel(s.lyrics?.matched));
         if (s.lyrics !== shownLyrics) {
             shownLyrics = s.lyrics;
             current = -2;

@@ -3,7 +3,7 @@ import { test } from "node:test";
 import type { Lyrics } from "../model.ts";
 import type { NowPlaying, PageContext, Values } from "../plugin/deskmate.ts";
 import { songSlot } from "../plugin/library.ts";
-import { RETRY_DELAYS_MS, sameLyrics, Session } from "./session.ts";
+import { matchedLabel, noteKey, RETRY_DELAYS_MS, sameLyrics, Session } from "./session.ts";
 
 const lyricsOf = (songId: string, n = 3): Lyrics => ({
   source: "qq",
@@ -387,4 +387,41 @@ test("sameLyrics：换没换看来源、曲目、行数、首尾和 doubt", () =
   assert.equal(sameLyrics(a, { ...lyricsOf("a"), source: "netease" }), false);
   assert.equal(sameLyrics(a, { ...lyricsOf("a"), doubt: true }), false);
   assert.equal(sameLyrics(a, { ...lyricsOf("a"), synced: false }), false);
+});
+
+test("歌词旁边那句小字：刚发生的事优先；平时「可能不是这个版本」一直挂着；卡片上只有纯文本歌词时说一声", () => {
+  const ok = lyricsOf("a");
+  const doubtful = { ...ok, doubt: true };
+  const plain = { ...ok, synced: false };
+  const at = (notice: Parameters<typeof noteKey>[0]["notice"], state: Parameters<typeof noteKey>[0]["state"], lyrics: Lyrics | null) => ({ notice, state, lyrics });
+  assert.equal(noteKey(at(undefined, "ready", ok)), undefined, "对得上的歌词：什么都不说");
+  assert.equal(noteKey(at(undefined, "ready", doubtful)), "doubt");
+  assert.equal(noteKey(at(undefined, "ready", doubtful), true), "doubt", "卡片上也提");
+  assert.equal(noteKey(at("refreshing", "ready", doubtful)), "refreshing", "正在重新找：先说这个");
+  assert.equal(noteKey(at("control", "ready", ok)), "control");
+  assert.equal(noteKey(at("kept", "ready", doubtful)), "kept");
+  assert.equal(noteKey(at("control", "missing", null)), "control", "没有歌词时播放器没响应也要说");
+  assert.equal(noteKey(at(undefined, "loading", null)), undefined);
+  assert.equal(noteKey(at(undefined, "missing", null)), undefined);
+  assert.equal(noteKey(at(undefined, "error", doubtful)), undefined, "没在显示这份歌词时不提它");
+  assert.equal(noteKey(at(undefined, "ready", plain)), undefined, "菜单页自己会把纯文本歌词列出来");
+  assert.equal(noteKey(at(undefined, "ready", plain), true), "plainOnly");
+  assert.equal(noteKey(at(undefined, "ready", { ...plain, lines: [] }), true), undefined);
+  assert.equal(noteKey(at(undefined, "ready", { ...plain, doubt: true }), true), "plainOnly", "纯文本没有时间轴可对，不说版本");
+});
+
+test("配到的是哪一条：歌名 — 歌手 · 时长；没记下来的回空串", () => {
+  assert.equal(matchedLabel({ title: "晴天 (Live)", artists: ["周杰伦"], album: "演唱会", durationMs: 249_000 }), "晴天 (Live) — 周杰伦 · 4:09");
+  assert.equal(matchedLabel({ title: "合唱", artists: ["甲", "", "乙"], album: "" }), "合唱 — 甲 / 乙");
+  assert.equal(matchedLabel({ title: "只有歌名", artists: [], album: "", durationMs: 61_400 }), "只有歌名 · 1:01");
+  assert.equal(matchedLabel({ title: "", artists: ["甲"], album: "" }), "");
+  assert.equal(matchedLabel(undefined), "");
+});
+
+test("偏移写成带正负号的一位小数秒", async () => {
+  const { offsetLabel } = await import("./tools.ts");
+  assert.equal(offsetLabel(0), "0.0s");
+  assert.equal(offsetLabel(300), "+0.3s");
+  assert.equal(offsetLabel(-1200), "-1.2s");
+  assert.equal(offsetLabel(10_000), "+10.0s");
 });

@@ -1,10 +1,11 @@
 import type { LyricLine } from "../model.ts";
 import { clock, creditCount, lineIndexAt, secondLine, wordsPending } from "../plugin/timeline.ts";
-import { el, icon, iconButton, LinePainter, lineEl, setImage, showFatal, texts } from "./dom.ts";
+import { el, icon, iconButton, LinePainter, lineEl, setImage, setNote, showFatal, texts } from "./dom.ts";
 import { frameLoop, nextWake } from "./loop.ts";
 import { applyPalette, inkOf, paletteOf } from "./palette.ts";
 import { createProgressSync } from "./player-view.ts";
-import { Session } from "./session.ts";
+import { matchedLabel, noteKey, Session } from "./session.ts";
+import { offsetLabel } from "./tools.ts";
 
 // 桌面卡片（参考图二）：封面颜色的渐变卡片，上面小封面和歌名，中间两行大字歌词，
 // 鼠标移上去才浮出播放控制和这首歌的偏移（− / +）。窗口本身透明无框，由 Deskmate 开（ctx.desktop）。
@@ -98,11 +99,12 @@ function render(): void {
   playBtn.replaceChildren(icon(np?.playing ? "pause" : "play"));
   playBtn.title = np?.playing ? t().pause : t().play;
   playBtn.setAttribute("aria-label", playBtn.title);
-  const sec = s.extraMs / 1000;
-  offsetText.textContent = `${sec > 0 ? "+" : ""}${sec.toFixed(1)}s`;
-  note.textContent = s.notice ? t()[s.notice] : "";
+  offsetText.textContent = offsetLabel(s.extraMs);
+  // 时间后面那句小字；「只有不带时间的歌词」不放这儿，放在第二行（见 showLine）
+  const key = noteKey(s, true);
+  setNote(note, t(), key === "plainOnly" ? undefined : key, matchedLabel(s.lyrics?.matched));
   // 暂停、拖进度、调偏移都会走到这里：两行歌词没变就不重画，不然换句的淡入动画每次都重播一遍
-  const nextFace = [s.state, np?.title ?? "", s.settings.second, s.ctx.theme()?.locale ?? ""].join("\n");
+  const nextFace = [s.state, np?.title ?? "", s.settings.second, s.ctx.theme()?.locale ?? "", key ?? ""].join("\n");
   if (nextFace !== face) {
     face = nextFace;
     shown = { lyrics: null, index: -2 };
@@ -129,7 +131,12 @@ function showLine(i: number): void {
     box = el("div", s.state === "ready" ? "main-line" : "main-line msg", msg);
   }
   now.replaceChildren(box);
-  next.textContent = all.length ? (secondLine(all, Math.max(i, credits - 1), s.settings.second) ?? "") : "";
+  // 只找到不带时间轴的歌词：卡片显示不了，第二行说一声去哪儿看（以前只显示歌名，看不出是没歌词还是有但没时间轴）
+  next.textContent = all.length
+    ? (secondLine(all, Math.max(i, credits - 1), s.settings.second) ?? "")
+    : noteKey(s, true) === "plainOnly"
+      ? t().plainOnly
+      : "";
   if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
     const enter = [
       { opacity: 0, transform: "translateY(6px)" },

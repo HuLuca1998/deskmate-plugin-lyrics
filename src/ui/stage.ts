@@ -1,6 +1,7 @@
 import { el, icon, iconButton, showFatal, texts } from "./dom.ts";
 import { mountPlayerView } from "./player-view.ts";
 import { Session } from "./session.ts";
+import { lyricTools } from "./tools.ts";
 
 // 桌面歌词大窗口专属 UI 套件（ui/stage.html）：
 // 左紧凑封面播控 + 右景深逐字歌词与细滚轨 + 底右悬浮玻璃胶囊套件
@@ -65,27 +66,14 @@ const layout = el("main", "layout");
 layout.append(side, lyricsWrap);
 
 let view: ReturnType<typeof mountPlayerView> | undefined;
-const locateBtn = iconButton("locate", t().locate, () => view?.snapToLive(false));
-const trBtn = iconButton("translate", t().toggleTr, () => {
-  const hidden = document.body.dataset.hideTr === "1";
-  if (hidden) delete document.body.dataset.hideTr;
-  else document.body.dataset.hideTr = "1";
-  // 开着还是关着写在 aria-pressed 上（样式也认它）
-  trBtn.setAttribute("aria-pressed", String(hidden));
-  view?.recenter();
-});
-trBtn.setAttribute("aria-pressed", "true");
-const offsetText = el("span", "offset");
+const tools = lyricTools(s, t, () => view);
+const { locateBtn } = tools;
 
 const pillNav = el("div", "pill");
-pillNav.append(locateBtn, iconButton("refresh", t().refresh, () => void s.refresh()), trBtn);
+pillNav.append(locateBtn, tools.refreshBtn, tools.trBtn);
 
 const pillOffset = el("div", "pill");
-pillOffset.append(
-  iconButton("minus", t().later, () => void s.nudge(-100)),
-  offsetText,
-  iconButton("plus", t().earlier, () => void s.nudge(100)),
-);
+pillOffset.append(...tools.offset);
 
 const dock = el("footer", "dock");
 dock.append(pillOffset, pillNav);
@@ -124,8 +112,5 @@ view = mountPlayerView({
   onLyricsChange: (synced) => {
     rail.style.display = synced ? "" : "none";
   },
-  onRender: () => {
-    const sec = s.extraMs / 1000;
-    offsetText.textContent = `${sec > 0 ? "+" : ""}${sec.toFixed(1)}s`;
-  },
+  onRender: tools.sync,
 });

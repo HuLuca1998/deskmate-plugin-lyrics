@@ -120,6 +120,10 @@ const TEXT = {
         kept: "没找到别的，接着用原来这份",
         keptError: "这次没查成，接着用原来这份",
         control: "播放器没响应这个操作",
+        doubt: "歌词可能不是这个版本",
+        // 后面接配到的那一条（matchedLabel）
+        doubtDetail: "时长或版本和正在放的对不上，句子可能对不齐。配到的是：",
+        plainOnly: "这首只有不带时间的歌词，在歌词页里看",
         fatal: "歌词页面没连上 Deskmate，关掉重开试试",
         prev: "上一首",
         next: "下一首",
@@ -147,6 +151,9 @@ const TEXT = {
         kept: "Nothing else found, keeping these lyrics",
         keptError: "Couldn't reach the lyrics services, keeping these lyrics",
         control: "The player didn't respond",
+        doubt: "These lyrics may be for another version",
+        doubtDetail: "Length or version doesn't match what's playing, so lines may be off. Matched: ",
+        plainOnly: "Only untimed lyrics for this song. Open the Lyrics page to read them",
         fatal: "Couldn't connect to Deskmate. Close this page and open it again",
         prev: "Previous",
         next: "Next",
@@ -170,4 +177,12 @@ export function texts(locale) {
 // 页面起不来（没连上 Deskmate）：别留一张白页，说一句。调用方照样把错抛出去，后面的脚本不再跑。
 export function showFatal() {
     document.body.replaceChildren(el("div", "fatal", texts(navigator.language).fatal));
+}
+// 把那句小字写上去：key 是 session.ts noteKey 挑出来的；「可能不是这个版本」带一条悬停说明（配到的是哪一条）
+export function setNote(note, t, key, matched) {
+    note.textContent = key ? t[key] : "";
+    if (key === "doubt" && matched)
+        note.title = t.doubtDetail + matched;
+    else
+        note.removeAttribute("title");
 }

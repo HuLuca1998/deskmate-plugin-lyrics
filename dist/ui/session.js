@@ -302,3 +302,24 @@ export function sameLyrics(a, b) {
         Boolean(a.doubt) === Boolean(b.doubt) &&
         edge(a) === edge(b));
 }
+export function noteKey(s, card = false) {
+    if (s.notice)
+        return s.notice;
+    if (s.state !== "ready" || !s.lyrics)
+        return undefined;
+    if (s.lyrics.synced && s.lyrics.doubt)
+        return "doubt";
+    if (card && !s.lyrics.synced && s.lyrics.lines.length > 0)
+        return "plainOnly";
+    return undefined;
+}
+// 配到的是源曲库里的哪一条，写成一行：「晴天 (Live) — 周杰伦 · 4:09」。放在「可能不是这个版本」的悬停说明里。
+// 没记下来（老缓存）回空串。
+export function matchedLabel(m) {
+    if (!m || !m.title)
+        return "";
+    const who = m.artists.filter(Boolean).join(" / ");
+    const secs = m.durationMs && m.durationMs > 0 ? Math.round(m.durationMs / 1000) : 0;
+    const length = secs ? `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}` : "";
+    return [who ? `${m.title} — ${who}` : m.title, length].filter(Boolean).join(" · ");
+}

@@ -1,4 +1,4 @@
-import type { Lyrics } from "../model.ts";
+import type { Lyrics, MatchedSong } from "../model.ts";
 import { connect, type NowPlaying, type PageContext } from "../plugin/deskmate.ts";
 import { cachedLyrics, saveTrackOffset, songSlot, trackOffset, trackSlot } from "../plugin/library.ts";
 import { type LyricsSettings, readSettings } from "../plugin/settings.ts";
@@ -306,4 +306,31 @@ export function sameLyrics(a: Lyrics, b: Lyrics): boolean {
     Boolean(a.doubt) === Boolean(b.doubt) &&
     edge(a) === edge(b)
   );
+}
+
+// 歌词旁边那句小字现在该说哪一句：
+// - 刚发生的事（正在重新找、没找到别的、播放器没响应）优先，过几秒自己消失；
+// - 平时，这份歌词可能配的是另一个版本（时长或版本对不上）就一直挂着「可能不是这个版本」——歌词照用，只是提一句；
+// - 桌面小卡片上，只找到不带时间轴的歌词时说一声（卡片显示不了它，菜单页能看）。
+export type NoteKey = Notice | "doubt" | "plainOnly";
+
+export function noteKey(
+  s: { notice: Notice | undefined; state: LyricsState; lyrics: Lyrics | null },
+  card = false,
+): NoteKey | undefined {
+  if (s.notice) return s.notice;
+  if (s.state !== "ready" || !s.lyrics) return undefined;
+  if (s.lyrics.synced && s.lyrics.doubt) return "doubt";
+  if (card && !s.lyrics.synced && s.lyrics.lines.length > 0) return "plainOnly";
+  return undefined;
+}
+
+// 配到的是源曲库里的哪一条，写成一行：「晴天 (Live) — 周杰伦 · 4:09」。放在「可能不是这个版本」的悬停说明里。
+// 没记下来（老缓存）回空串。
+export function matchedLabel(m: MatchedSong | undefined): string {
+  if (!m || !m.title) return "";
+  const who = m.artists.filter(Boolean).join(" / ");
+  const secs = m.durationMs && m.durationMs > 0 ? Math.round(m.durationMs / 1000) : 0;
+  const length = secs ? `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}` : "";
+  return [who ? `${m.title} — ${who}` : m.title, length].filter(Boolean).join(" · ");
 }

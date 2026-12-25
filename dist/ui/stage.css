@@ -123,7 +123,6 @@ html, body { background: transparent; }
 .line:focus-visible { background: var(--wash); opacity: 1; filter: none; outline-offset: -2px; }
 .bar:focus-visible { outline-offset: 4px; }
 .line .tr { font-size: 0.62em; font-weight: 600; margin-top: 3px; color: var(--ink-soft); }
-body[data-hide-tr="1"] .line .tr { display: none; }
 
 /* 滚轮浏览态：全部行瞬间清晰可读，方便点选跳转或一键回到当前句 */
 .lyrics[data-browsing="1"] .line:not(.credit) { opacity: 0.66; filter: none; transform: scale(0.96); }
@@ -195,5 +194,3 @@ body[data-hide-tr="1"] .line .tr { display: none; }
 
 /* 滚离实时歌词时，「回到当前句」按钮高亮提示，一点即归位 */
 .btn.locate-active { background: var(--hot); color: var(--hot-ink); opacity: 1; }
-/* 译文关着：按钮淡下去（状态另写在 aria-pressed 上） */
-.btn[aria-pressed="false"] { opacity: 0.45; }

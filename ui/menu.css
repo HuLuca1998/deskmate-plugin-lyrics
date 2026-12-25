@@ -100,6 +100,9 @@ body { --c1: var(--paper); --c2: var(--paper); background: var(--paper); }
   transform: scale(0.95);
   transition: opacity var(--m-swap) var(--m-ease), transform var(--m-swap) var(--m-ease);
 }
+/* 胶囊里：偏移的数字、它和前面几个按钮之间的一道细线 */
+.tools .offset { font-size: 11px; min-width: 36px; text-align: center; font-variant-numeric: tabular-nums; }
+.tools .sep { width: 1px; height: 16px; margin: 0 2px; background: var(--hairline); }
 .tools:hover,
 .tools:focus-within,
 .tools:has(.locate-active) {
