@@ -162,3 +162,63 @@ test("searchTitleVariants：版本限定词原样优先，噪音括号去掉优�
   ];
   for (const [label, title, want] of cases) assert.deepEqual(searchTitleVariants(title), want, label);
 });
+
+test("歌名门：破折号后缀（Spotify / Apple Music 的写法）当括号后缀认，尾段不是版本词的不动", () => {
+  const cases: [string, string, boolean][] = [
+    ["Hello", "Hello - 2011 Remaster", true],
+    ["Hello", "Hello - Live", true],
+    ["晴天", "晴天 - Live", true],
+    ["Hello (Remastered 2011)", "Hello - 2011 Remaster", true],
+    ["Hello - Live at Wembley", "Hello", true],
+    ["Billie Jean", "Billie Jean - Single Version", true],
+    ["Let It Go", 'Let It Go - From "Frozen"', true],
+    ["Hello", "Hello - Goodbye", false],
+    ["Goodbye", "Hello - Goodbye", false],
+    ["Real Love", "Real Love Baby - Live", false],
+  ];
+  for (const [cand, local, want] of cases) assert.equal(lyricTitleAccepted(cand, local), want, `${cand} vs ${local}`);
+  assert.equal(titleMatchTierPoints("Hello", "Hello - 2011 Remaster"), 120, "曲库噪音不降档");
+  assert.equal(titleMatchTierPoints("Hello", "Hello - Live"), 60, "版本词只到括号档");
+  assert.equal(titleMatchTierPoints("Hello", "Hello - Goodbye"), 0);
+  assert.equal(versionTagsMismatch("Hello - Live", "", "Hello", ""), true, "过了门，版本差异照样扣分");
+});
+
+test("歌名门：纯符号、纯表情的歌名按原串比，不再一律不认", () => {
+  for (const t of ["?", "÷", "…", "!!!", "❤️"]) {
+    assert.equal(lyricTitleAccepted(t, t), true, t);
+    assert.equal(titleMatchTierPoints(t, t), 120, t);
+  }
+  assert.equal(lyricTitleAccepted("？", "?"), true, "全角半角算同一个");
+  assert.equal(lyricTitleAccepted("?", "!"), false);
+  assert.equal(lyricTitleAccepted("?", "Hello"), false);
+  assert.equal(lyricTitleAccepted("", ""), false);
+  assert.equal(lyricTitleAccepted("   ", "  "), false);
+});
+
+test("变速版是另一条时间轴：加速 / 降速 / Nightcore 对原版算版本不一致", () => {
+  assert.equal(versionTagsMismatch("Song (Sped Up)", "", "Song", ""), true);
+  assert.equal(versionTagsMismatch("Song (Slowed + Reverb)", "", "Song", ""), true);
+  assert.equal(versionTagsMismatch("Song - Nightcore", "", "Song", ""), true);
+  assert.equal(versionTagsMismatch("歌 (加速版)", "", "歌", ""), true);
+  assert.equal(versionTagsMismatch("歌 (0.8倍降速)", "", "歌 (降速版)", ""), false, "两边都是降速");
+  assert.equal(versionTagsMismatch("Song (Sped Up)", "", "Song (Slowed)", ""), true, "加速和降速不是一回事");
+  assert.equal(versionTagsMismatch("心跳加速", "", "心跳加速", ""), false, "歌名本身带这两个字的不算");
+  assert.equal(titleMatchTierPoints("Song (Sped Up)", "Song"), 60);
+});
+
+test("歌手栏里写着合作者（feat. / ft.）、括号里是另一种写法的名字", () => {
+  const cases: [string, string, boolean][] = [
+    ["A feat. B", "A", true],
+    ["A ft. B", "B", true],
+    ["Alpha Featuring Beta", "alpha", true],
+    ["BTS (방탄소년단)", "방탄소년단", true],
+    ["방탄소년단", "BTS (방탄소년단)", true],
+    ["Afeat. B", "A", false],
+    ["Left Feature", "Left", false],
+    ["マイケル・ジャクソン", "マイケル", false],
+    ["泰勒·斯威夫特", "泰勒", false],
+    ["歌手甲 (feat. 歌手乙)", "歌手乙", false],
+    ["歌手甲 (别名甲)", "别名乙", false],
+  ];
+  for (const [a, b, want] of cases) assert.equal(artistMatches(a, b), want, `${a} vs ${b}`);
+});

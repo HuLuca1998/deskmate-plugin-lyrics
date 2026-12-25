@@ -144,13 +144,16 @@ const versionTags = ["demo", "original version", "single version", "live", "unpl
   "remix", "extended", "radio edit", "alternate", "alternative version", "rehearsal", "reprise", "a cappella", "acapella",
   "club mix", "radio mix", "house mix", "dub mix", "dance mix", "vocal mix", "club edit",
   "现场", "不插电", "伴奏", "纯音乐", "清唱", "混音", "加长版", "阿卡贝拉", "排练",
-  "day version", "night version", "edit", "dj mix", "continuous mix", "inst", "off vocal", "offvocal", "オフボーカル"];
+  "day version", "night version", "edit", "dj mix", "continuous mix", "inst", "off vocal", "offvocal", "オフボーカル",
+  // 变速版：时间轴整体拉长或压短，配原版的词句句都对不上（Lyrimuse 的表里没有，这里补上）
+  "sped up", "speed up", "nightcore", "slowed", "加速", "倍速", "降速", "慢速"];
 
 const versionTagAliases: Record<string, string> = {
   "现场": "live", "不插电": "unplugged", "伴奏": "instrumental", "纯音乐": "instrumental", "inst": "instrumental",
   "off vocal": "instrumental", "offvocal": "instrumental", "オフボーカル": "instrumental", "清唱": "a cappella",
   "阿卡贝拉": "a cappella", "acapella": "a cappella", "混音": "remix", "加长版": "extended", "排练": "rehearsal",
   "continuous mix": "dj mix",
+  "speed up": "sped up", "nightcore": "sped up", "加速": "sped up", "倍速": "sped up", "降速": "slowed", "慢速": "slowed",
 };
 
 const versionTagWordForms: Record<string, string[]> = { remix: ["remixes", "remixed"], demo: ["demos"] };
@@ -242,37 +245,50 @@ function stripFeat(title: string): string | undefined {
   return title.slice(0, m.index);
 }
 
+// 归一化后什么都不剩的歌名（《÷》《?》《…》《!!!》这类纯符号、纯表情）：没法按字母数字比，退回「去掉空白后的原串相等」。
+function symbolTitleEqual(a: string, b: string): boolean {
+  const ka = foldFullwidth(a).normalize("NFKC").replace(/\s+/g, "");
+  const kb = foldFullwidth(b).normalize("NFKC").replace(/\s+/g, "");
+  return ka !== "" && ka === kb;
+}
+
 // lyricTitleAccepted（match.go）：曲名过不过门。只认「归一化后相等」「各自去括号后相等」「双语别名」，
 // **绝不认任意子串包含**——「Real Love」不能命中「Real Love Baby」。真正的版本差异交给 versionTagsMismatch 去扣分。
+// 破折号后缀（Spotify / Apple Music 的「Hello - 2011 Remaster」「Hello - Live」）先当成括号写法再比：
+// 只在尾段是版本词或曲库噪音时才转（dashTailAsBracket），「Hello - Goodbye」不动。
 export function lyricTitleAccepted(candTitle: string, localTitle: string): boolean {
   const nc = normLoose(candTitle);
   const nl = normLoose(localTitle);
-  if (!nc || !nl) return false;
+  if (!nc || !nl) return !nc && !nl && symbolTitleEqual(candTitle, localTitle);
   if (nc === nl) return true;
-  const sc = normLoose(stripParens(candTitle));
-  const sl = normLoose(stripParens(localTitle));
+  const cand = dashTailAsBracket(candTitle);
+  const local = dashTailAsBracket(localTitle);
+  const sc = normLoose(stripParens(cand));
+  const sl = normLoose(stripParens(local));
   if (sc && sl && sc === sl) return true;
   // 本地歌名括号外带合作署名时，两边都去掉再比（只在本地带着时：本地「X」对候选「X feat. Y」可能是另一次录音）。
-  const fl = stripFeat(stripParens(localTitle));
+  const fl = stripFeat(stripParens(local));
   if (fl !== undefined) {
-    const fc = stripFeat(stripParens(candTitle)) ?? stripParens(candTitle);
+    const fc = stripFeat(stripParens(cand)) ?? stripParens(cand);
     if (normLoose(fc) && normLoose(fc) === normLoose(fl)) return true;
   }
   return bilingualTitleEqual(sc, sl) || bilingualTitleEqual(nc, nl);
 }
 
 // titleMatchTierPoints（match.go）：标题吻合梯度。精确同名 120；去括号后相等且括号里没有版本词（纯噪音如 feat.）也 120，
-// 有版本词 60；双语别名 30；其余 0。
+// 有版本词 60；双语别名 30；其余 0。破折号后缀同样先当括号写法。
 export function titleMatchTierPoints(candTitle: string, localTitle: string): number {
   const nc = normLoose(candTitle);
   const nl = normLoose(localTitle);
-  if (!nc || !nl) return 0;
+  if (!nc || !nl) return !nc && !nl && symbolTitleEqual(candTitle, localTitle) ? 120 : 0;
   if (nc === nl) return 120;
-  const sc = normLoose(stripParens(candTitle));
-  const sl = normLoose(stripParens(localTitle));
+  const cand = dashTailAsBracket(candTitle);
+  const local = dashTailAsBracket(localTitle);
+  const sc = normLoose(stripParens(cand));
+  const sl = normLoose(stripParens(local));
   if (sc && sl && sc === sl) {
-    const ct = segmentVersionTags(parentheticalSegments(candTitle));
-    const lt = segmentVersionTags(parentheticalSegments(localTitle));
+    const ct = segmentVersionTags(parentheticalSegments(cand));
+    const lt = segmentVersionTags(parentheticalSegments(local));
     return ct.size === 0 && lt.size === 0 ? 120 : 60;
   }
   return bilingualTitleEqual(sc, sl) || bilingualTitleEqual(nc, nl) ? 30 : 0;
@@ -296,8 +312,14 @@ function spacingKey(s: string): string {
 
 // artistCreditParts（match.go）：合作署名按 / 、 & , ， × ＆ ／ ; ； 拆开（isArtistCreditMatchSep）。
 // 只切出一段时不算（「周杰伦、」这种尾随分隔符是仿冒号特征）。「and」「x」这类词不当分隔符：「Simon and Garfunkel」是一个组合。
+// 播放器常把合作者写进歌手栏（「A feat. B」「A ft. B」）：这几个词两边有空白时也当分隔。「・」「·」是外文人名里的间隔号，不拆。
 function creditParts(s: string): string[] {
-  return s.split(/[/、&,，×＆／;；]/).map((p) => p.trim()).filter(Boolean);
+  return s.split(/[/、&,，×＆／;；]|\s+(?:featuring|feat\.?|ft\.?)\s+/i).map((p) => p.trim()).filter(Boolean);
+}
+
+// 半角括号里的各段（「BTS (방탄소년단)」的「방탄소년단」）：括号里也是这个人的名字时，对面只写了那一半也该认。
+function parenAliases(s: string): string[] {
+  return [...s.matchAll(/[([{]([^()[\]{}]+)[)\]}]/g)].map((m) => m[1]!.trim()).filter(Boolean);
 }
 
 // artistMatches（match.go，删减版）：同一组演唱者。整串相等、合作署名里有一段相等、去半角括号别名后相等、去 CJK 旁空白后相等。
@@ -317,6 +339,8 @@ export function artistMatches(a: string, b: string): boolean {
   if (sa !== na && sa && artistMatches(sa, nb)) return true;
   const sb = stripParens(nb, "([{", ")]}");
   if (sb !== nb && sb && artistMatches(na, sb)) return true;
+  // 括号里那一半和对面整串相等（只认整串相等，不递归：括号里常是「feat. X」这种不是别名的东西）。
+  if (parenAliases(na).includes(nb) || parenAliases(nb).includes(na)) return true;
   // 去掉 CJK 与「&」旁的空白后整套再比一次（Go 版同样是递归，「G.E.M. 邓紫棋 & 林俊杰」才能拆出「G.E.M.邓紫棋」）。
   const ka = spacingKey(na);
   const kb = spacingKey(nb);
@@ -335,7 +359,7 @@ export function anyArtistMatches(candidates: string[], artist: string): boolean 
 // ---- 搜索词 ----
 
 // isCatalogNoiseSubtitle（titledash.go，简化成一条正则）：破折号尾段是曲库噪音（「- 2015 Remaster」「- Mono」）。
-const catalogNoiseRe = /\b(remaster(ed)?|mono|stereo|deluxe|bonus track|anniversary)\b/i;
+const catalogNoiseRe = /\b(remaster(ed)?|mono|stereo|deluxe|bonus track|anniversary|album version|soundtrack)\b|^from ["“'‘「《]/i;
 
 // dashVersionTailAsBracket（titledash.go）：「X - 版本限定词 / 曲库噪音」当成「X (…)」处理；尾段是别的东西（「Hello - Goodbye」）不动。
 function dashTailAsBracket(title: string): string {
