@@ -105,3 +105,18 @@ test("lyric_download.fcg 应答按标签抠 CDATA", () => {
     "]]></contentroma></lyric></cmd>\n</command-lable-xwl78-qq-music>\n-->\n";
   assert.deepEqual(parseLyricDownloadBody(body), { result: "0", content: "ABCD", trans: "[00:01.00]x", roma: "" });
 });
+
+test("坏的数字实体原样留着，不让整份逐字跟着丢", () => {
+  const wrap = (c: string): string => `<Lyric_1 LyricType="1" LyricContent="${c}"/>`;
+  assert.equal(extractQrcLyricContent(wrap("[0,1]x&#99999999;(0,1)")), "[0,1]x&#99999999;(0,1)", "超出 Unicode 范围");
+  assert.equal(extractQrcLyricContent(wrap("[0,1]x&#x110000;(0,1)")), "[0,1]x&#x110000;(0,1)");
+  assert.equal(extractQrcLyricContent(wrap("[0,1]x&#xD800;(0,1)")), "[0,1]x&#xD800;(0,1)", "落单的代理项");
+  assert.equal(extractQrcLyricContent(wrap("[0,1]x&#0;(0,1)")), "[0,1]x&#0;(0,1)");
+  assert.equal(extractQrcLyricContent(wrap("[0,1]a&#x4f60;&#22909;&nbsp;b(0,1)")), "[0,1]a你好 b(0,1)", "正常的照转，&nbsp; 当空格");
+  assert.equal(extractQrcLyricContent(wrap("[0,1]&amp;lt;(0,1)")), "[0,1]&lt;(0,1)", "不二次反转义");
+});
+
+test("辅助轨逐行都认：连着几行带时间戳的不会隔一行漏一行", () => {
+  const lrc = Array.from({ length: 6 }, (_, i) => `[00:0${i + 1}.00]第 ${i + 1} 句`).join("\n");
+  assert.equal(auxiliaryToLrc(lrc), lrc);
+});

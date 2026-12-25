@@ -1,7 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { LyricLine } from "../model.ts";
-import { formatLrcTimestamp, isTimedLrc, isTranslationNotice, lrcFracMs, parseLrc, parseLrcOffsetMs } from "./lrc.ts";
+import {
+  formatLrcTimestamp, isBodyNoticeLine, isTimedLrc, isTranslationNotice, lrcFracMs, MAX_LRC_CHARS, MAX_LRC_LINE_CHARS, parseLrc,
+  parseLrcOffsetMs, stripBracketTags,
+} from "./lrc.ts";
 
 // 把逐字行写回 YRC 文本（`[行始,行长](词始,词长,0)词`），好跟 Lyrimuse 测试里的期望串逐字比对。
 function toYrc(lines: LyricLine[]): string {
@@ -110,4 +113,75 @@ test("formatLrcTimestamp 与 isTranslationNotice", () => {
   assert.ok(isTranslationNotice("以下歌词翻译由文曲大模型提供"));
   assert.ok(!isTranslationNotice("翻译你眼里的作品"));
   assert.ok(!isTranslationNotice("我在QQ音乐上听到这首歌"));
+});
+
+test("同一个时间戳的两行（原文 + 译文）占多数时并成一句带译文的；偶尔撞时间戳的不并", () => {
+  const bilingual = parseLrc("[00:01.00]hello\n[00:01.00]你好\n[00:05.00]world\n[00:05.00]世界\n[00:09.00]again\n[00:09.00]再来\n[00:12.00]la la");
+  assert.deepEqual(bilingual.map((l) => [l.startMs, l.endMs, l.text, l.translation]), [
+    [1000, 5000, "hello", "你好"], [5000, 9000, "world", "世界"], [9000, 12000, "again", "再来"], [12000, 17000, "la la", undefined],
+  ]);
+  // 只有零星两句撞了同一个时间戳：是两句歌词，不是原文和译文
+  const normal = parseLrc("[00:01.00]a\n[00:01.00]b\n[00:05.00]c\n[00:09.00]d\n[00:12.00]e\n[00:15.00]f");
+  assert.deepEqual(normal.map((l) => [l.startMs, l.endMs, l.text, l.translation]), [
+    [1000, 5000, "a", undefined], [1000, 5000, "b", undefined], [5000, 9000, "c", undefined],
+    [9000, 12000, "d", undefined], [12000, 15000, "e", undefined], [15000, 20000, "f", undefined],
+  ]);
+  // 压缩写法展开出来的重复副歌：两行字一样，不当译文
+  const repeated = parseLrc("[00:01.00]x\n[00:01.00]x\n[00:05.00]y\n[00:05.00]y\n[00:09.00]z\n[00:09.00]z");
+  assert.equal(repeated.length, 6);
+  assert.ok(repeated.every((l) => l.translation === undefined));
+});
+
+test("opts.offsetMs 盖过这份自己的 [offset:]（译文轨跟原文的偏移走）", () => {
+  assert.deepEqual(texts(parseLrc("[offset:500]\n[00:01.00]a\n[00:02.00]b", { offsetMs: 0 })), ["1000 a", "2000 b"]);
+  assert.deepEqual(texts(parseLrc("[00:01.00]a\n[00:02.00]b", { offsetMs: 1000 })), ["0 a", "1000 b"]);
+});
+
+test("分钟三位、秒一位的时间戳：判定和解析一个口径", () => {
+  const long = "[100:00.00]a\n[100:10.00]b\n[100:20.00]c";
+  assert.ok(isTimedLrc(long), "解析认得的，判定也得认");
+  assert.deepEqual(texts(parseLrc(long)), ["6000000 a", "6010000 b", "6020000 c"]);
+  assert.ok(isTimedLrc("[0:1.00]a\n[0:5.00]b\n[0:9.00]c"));
+});
+
+// 实测过的几条平方级路径（修之前：10 万个空格 5.7 秒、10 万个 [ 4.1 秒、三万个「QQ音乐」2.3 秒）。
+// 上限给得很松，只为分清「毫秒级」和「秒级」。
+test("畸形的超长输入不会把命令卡住：按行、按整份截断，几条正则不再平方级", () => {
+  const timed = (fn: () => unknown): number => {
+    const t = performance.now();
+    fn();
+    return performance.now() - t;
+  };
+  assert.ok(timed(() => parseLrc("[00:01.00]" + " ".repeat(100_000) + "x")) < 1000, "一长串空白");
+  assert.ok(timed(() => parseLrc("[00:01.00]" + "[".repeat(100_000))) < 1000, "一长串没有右括号的 [");
+  assert.ok(timed(() => parseLrc("[00:01.00]" + "[00:".repeat(25_000))) < 1000, "一长串半个时间戳");
+  assert.ok(timed(() => parseLrc("[00:01.00]x\n".repeat(400_000))) < 1500, "几十万行同一个时间戳");
+  assert.ok(timed(() => isBodyNoticeLine("QQ音乐".repeat(30_000))) < 500, "声明规则不跑超长行");
+  assert.ok(timed(() => isTranslationNotice("歌词翻译由".repeat(20_000))) < 500);
+  assert.equal(isBodyNoticeLine("QQ音乐".repeat(30_000)), false);
+
+  // 截断的边界：一行只留前 MAX_LRC_LINE_CHARS 个字；整份只认前 MAX_LRC_CHARS 个字
+  const longLine = parseLrc("[00:01.00]" + "啊".repeat(5000) + "\n[00:02.00]b");
+  assert.equal(longLine[0]!.text.length, MAX_LRC_LINE_CHARS - "[00:01.00]".length);
+  assert.equal(longLine[1]!.text, "b", "后面的行照常");
+  const row = "[00:01.00]0123456789\n"; // 21 个字一行
+  const many = parseLrc(row.repeat(20_000)); // 420 KB
+  assert.equal(many.length, Math.ceil(MAX_LRC_CHARS / row.length), "超出整份上限的行不要（卡在上限上的那行留半截）");
+  // 正文里的方括号标签照旧去掉；没闭合的留着
+  assert.deepEqual(parseLrc("[00:01.00]a [x] b\n[00:02.00]c [d").map((l) => l.text), ["a  b", "c [d"]);
+});
+
+test("去正文里的方括号标签：结果和原来两条正则一样，超长的畸形行也是毫秒级", () => {
+  const cases: [string, string][] = [
+    ["[[Chorus]] b", "b"], ["a  [[x]]  [[y]]  b", "a b"], ["I say [hey] you", "I say  you"], ["array[0]", "array"],
+    ["c [d", "c [d"], ["[a] [b", "[b"], ["]x[", "]x["], ["plain", "plain"], ["", ""],
+  ];
+  for (const [input, want] of cases) assert.equal(stripBracketTags(input), want, input);
+  for (const [label, input] of [
+    ["空白", " ".repeat(100_000) + "x"], ["左括号", "[".repeat(100_000)], ["左括号后跟一个右括号", "[".repeat(100_000) + "]"],
+  ] as const) {
+    const t = performance.now();
+    stripBracketTags(input);
+    assert.ok(performance.now() - t < 500, label);
+  }
 });

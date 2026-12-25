@@ -8,7 +8,7 @@
 
 import type { SourceContext } from "./http.ts";
 import type { LyricLine, SourceName, Track } from "./model.ts";
-import { isBodyNoticeLine, isTimedLrc, lrcFracMs, lrcTimestampRe } from "./parse/lrc.ts";
+import { isBodyNoticeLine, isTimedLrc, lrcFracMs, lrcStampSource, lrcTimestampRe } from "./parse/lrc.ts";
 import {
   albumScore, anyArtistMatches, lyricTitleAccepted, recordingVersionTags, titleMatchTierPoints, versionTagsMismatch,
 } from "./names.ts";
@@ -124,7 +124,7 @@ export function contentLineCount(lrc: string): number {
 export function lastLrcTimestampSecs(lrc: string): number | undefined {
   let best: number | undefined;
   for (const line of lrc.split("\n")) {
-    const stamps = [...line.matchAll(/\[(\d{1,2}):(\d{2})(?:[.:](\d{1,3}))?\]/g)];
+    const stamps = [...line.matchAll(lrcTimestampRe)];
     if (stamps.length === 0) continue;
     const text = line.replace(lrcTimestampRe, "").trim();
     if (text === "" || isRelaxedCreditLine(text) || isLyricMarkerLine(text) || isBodyNoticeLine(text)) continue;
@@ -167,12 +167,14 @@ export function sourceDurationFits(localSecs: number, sourceSecs: number): boole
 // 不拦的话它照拿逐字加分，用户看到的是「前半段逐字、后面突然没了」。
 export const wordTimingCoverageFloor = 0.5;
 
+const leadingStampsRe = new RegExp(String.raw`^(?:\s*${lrcStampSource})+`);
+
 // lastLRCTimestampMs（match.go）：各行行首时间戳里最大的那个，不挑正文（跟 lastLrcTimestampSecs 是两把尺子，这把只给覆盖率用）。
 function maxLeadingLrcMs(lrc: string): number {
   let best = 0;
   for (const line of lrc.split("\n")) {
-    const head = /^(?:\s*\[\d{1,2}:\d{2}(?:[.:]\d{1,3})?\])+/.exec(line)?.[0] ?? "";
-    for (const m of head.matchAll(/\[(\d{1,2}):(\d{2})(?:[.:](\d{1,3}))?\]/g)) {
+    const head = leadingStampsRe.exec(line)?.[0] ?? "";
+    for (const m of head.matchAll(lrcTimestampRe)) {
       best = Math.max(best, (Number(m[1]) * 60 + Number(m[2])) * 1000 + lrcFracMs(m[3]));
     }
   }
@@ -181,7 +183,9 @@ function maxLeadingLrcMs(lrc: string): number {
 
 export function usableWordTiming(lrc: string, words: LyricLine[] | undefined): boolean {
   if (!words || words.length === 0) return false;
-  const wordEnd = Math.max(...words.map((l) => l.endMs));
+  // 循环取最大：十万行以上的逐字用 Math.max(...) 展开会爆栈
+  let wordEnd = 0;
+  for (const l of words) if (l.endMs > wordEnd) wordEnd = l.endMs;
   const lrcEnd = maxLeadingLrcMs(lrc);
   // 两边有一边量不出来时放行：比不了不等于残缺。
   if (lrcEnd <= 0 || wordEnd <= 0) return true;

@@ -5,7 +5,7 @@
 // isCreditLine / isRelaxedCreditLine、lastLRCTimestampSecs、durationFits、sourceReportsAnotherRecording、
 // sourceDurationFits、usableWordTiming、identityTermPoints、contentLineCount；lyricmarker.go 的 isLyricMarkerLine（简化）；
 // netease.go 的 isInstrumentalPlaceholderLyric。跨源共识、印证豁免、语种版本、同源加权等没搬，见 README。
-import { isBodyNoticeLine, isTimedLrc, lrcFracMs, lrcTimestampRe } from "./parse/lrc.js";
+import { isBodyNoticeLine, isTimedLrc, lrcFracMs, lrcStampSource, lrcTimestampRe } from "./parse/lrc.js";
 import { albumScore, anyArtistMatches, lyricTitleAccepted, recordingVersionTags, titleMatchTierPoints, versionTagsMismatch, } from "./names.js";
 // ---- 署名行、标记行 ----
 const creditLineRe = /^(作词|作曲|编曲|制作人|演唱|混音|录音|lyrics by|composed by|written by|produced by|arranged by)\s*[:：]/i;
@@ -86,7 +86,7 @@ export function contentLineCount(lrc) {
 export function lastLrcTimestampSecs(lrc) {
     let best;
     for (const line of lrc.split("\n")) {
-        const stamps = [...line.matchAll(/\[(\d{1,2}):(\d{2})(?:[.:](\d{1,3}))?\]/g)];
+        const stamps = [...line.matchAll(lrcTimestampRe)];
         if (stamps.length === 0)
             continue;
         const text = line.replace(lrcTimestampRe, "").trim();
@@ -128,12 +128,13 @@ export function sourceDurationFits(localSecs, sourceSecs) {
 // usableWordTiming（match.go）：逐字覆盖到的最后时刻至少要到整行歌词末尾的一半。被截断的逐字残片长得跟完整的一样，
 // 不拦的话它照拿逐字加分，用户看到的是「前半段逐字、后面突然没了」。
 export const wordTimingCoverageFloor = 0.5;
+const leadingStampsRe = new RegExp(String.raw `^(?:\s*${lrcStampSource})+`);
 // lastLRCTimestampMs（match.go）：各行行首时间戳里最大的那个，不挑正文（跟 lastLrcTimestampSecs 是两把尺子，这把只给覆盖率用）。
 function maxLeadingLrcMs(lrc) {
     let best = 0;
     for (const line of lrc.split("\n")) {
-        const head = /^(?:\s*\[\d{1,2}:\d{2}(?:[.:]\d{1,3})?\])+/.exec(line)?.[0] ?? "";
-        for (const m of head.matchAll(/\[(\d{1,2}):(\d{2})(?:[.:](\d{1,3}))?\]/g)) {
+        const head = leadingStampsRe.exec(line)?.[0] ?? "";
+        for (const m of head.matchAll(lrcTimestampRe)) {
             best = Math.max(best, (Number(m[1]) * 60 + Number(m[2])) * 1000 + lrcFracMs(m[3]));
         }
     }
@@ -142,7 +143,11 @@ function maxLeadingLrcMs(lrc) {
 export function usableWordTiming(lrc, words) {
     if (!words || words.length === 0)
         return false;
-    const wordEnd = Math.max(...words.map((l) => l.endMs));
+    // 循环取最大：十万行以上的逐字用 Math.max(...) 展开会爆栈
+    let wordEnd = 0;
+    for (const l of words)
+        if (l.endMs > wordEnd)
+            wordEnd = l.endMs;
     const lrcEnd = maxLeadingLrcMs(lrc);
     // 两边有一边量不出来时放行：比不了不等于残缺。
     if (lrcEnd <= 0 || wordEnd <= 0)

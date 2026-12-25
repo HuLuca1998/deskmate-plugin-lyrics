@@ -6,24 +6,29 @@
 //   splitQRCKanaLine；以及 qqfallback.go 里 lyric_download.fcg 的应答抠取。
 
 import type { LyricLine, LyricWord } from "../model.ts";
-import { isTimedLrc, isTranslationNotice, lrcTimestampRe } from "./lrc.ts";
+import { isTimedLrc, isTranslationNotice, lrcStampSource, lrcTimestampRe } from "./lrc.ts";
 import { mergeWhitespaceWords } from "./yrc.ts";
 
 const lineHeadRe = /^\[(\d+),(\d+)\]/;
+const hasLrcStampRe = new RegExp(lrcStampSource);
 const wordTimingRe = /\((\d+),(\d+)\)/g;
 
-// XML 预定义实体和数字实体反转义（Go 版用 html.UnescapeString；这里只会遇到 XML 那几个）。
-function unescapeXml(s: string): string {
-  return s.replace(/&(lt|gt|amp|quot|apos|#\d+|#x[0-9a-fA-F]+);/g, (m, e: string) => {
+// XML 预定义实体和数字实体反转义（Go 版用 html.UnescapeString；这里只会遇到 XML 那几个，外加最常见的 &nbsp;）。
+// 数字实体超出 Unicode 范围（&#99999999;）、落在代理区时原样留着：String.fromCodePoint 对越界的直接抛 RangeError，
+// 一个坏实体就让这首的逐字整份没了。
+export function unescapeXml(s: string): string {
+  return s.replace(/&(lt|gt|amp|quot|apos|nbsp|#\d+|#x[0-9a-fA-F]+);/g, (m, e: string) => {
     switch (e) {
       case "lt": return "<";
       case "gt": return ">";
       case "amp": return "&";
       case "quot": return '"';
       case "apos": return "'";
+      case "nbsp": return " ";
     }
     const code = e.startsWith("#x") ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
-    return Number.isFinite(code) ? String.fromCodePoint(code) : m;
+    const valid = Number.isInteger(code) && code > 0 && code <= 0x10ffff && !(code >= 0xd800 && code <= 0xdfff);
+    return valid ? String.fromCodePoint(code) : m;
   });
 }
 
@@ -119,8 +124,7 @@ function cleanAuxiliaryLrc(lrc: string): string {
       out.push(t);
       continue;
     }
-    lrcTimestampRe.lastIndex = 0;
-    if (!t.startsWith("[") || !lrcTimestampRe.test(t)) continue;
+    if (!t.startsWith("[") || !hasLrcStampRe.test(t)) continue;
     const text = t.replace(lrcTimestampRe, "").trim();
     if (text === "" || text === "//" || isTranslationNotice(text)) continue;
     out.push(t);
