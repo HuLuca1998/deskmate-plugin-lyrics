@@ -1,4 +1,4 @@
-import { cachedLyrics, loadLyrics, trackOffset } from "./library.js";
+import { cachedLyrics, loadLyrics, LyricsUnreachable, trackOffset } from "./library.js";
 import { readSettings } from "./settings.js";
 import { lyricsView, WIDGET_PLAYER, WIDGET_TRANSPARENT } from "./widget-view.js";
 // 歌词插件的命令（Deskmate 插件接口 3.0，adr-034）：没有常驻进程，有调用时宿主才起，跑完闲 30 秒就退。
@@ -22,9 +22,12 @@ async function find(ctx, np, sources, fresh) {
         try {
             return await shared;
         }
-        catch {
-            // 别的调用那次被取消了：自己再查
+        catch (e) {
+            // 别的调用那次被取消了：自己再查。是没问成（断网、限流）就原样抛：几路同时等同一首时，
+            // 以前每一路都各自再把三个源问一遍，断网时请求数和等的时间翻几倍
             ctx.signal.throwIfAborted();
+            if (e instanceof LyricsUnreachable)
+                throw e;
         }
     }
     const p = loadLyrics(ctx, np, sources, { signal: ctx.signal, fresh }).finally(() => {
@@ -100,9 +103,8 @@ export const commands = {
                 return hit;
         }
         const lyrics = await find(ctx, np, readSettings(ctx.settings.get()).sources, fresh);
-        // 主人点了「重新找歌词」：组件也换上新找到的
-        if (fresh)
-            await pushWidgets(ctx, lyrics).catch(() => { });
+        // 主人点了「重新找歌词」、或页面这次查到了组件那边之前没查成的：组件也换上（内容没变时 show 自己会跳过）
+        await pushWidgets(ctx, lyrics).catch(() => { });
         return lyrics;
     },
 };

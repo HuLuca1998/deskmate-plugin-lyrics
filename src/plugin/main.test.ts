@@ -16,6 +16,8 @@ function world(track: NowPlaying | null) {
     requests: [] as string[],
     // 网络请求回之前先等它（测「查的时候换歌了」）
     gate: undefined as Promise<void> | undefined,
+    // 断网：请求一律抛错
+    offline: false,
     make(signal = new AbortController().signal): CommandContext {
       return {
         id: "lyrics",
@@ -45,6 +47,7 @@ function world(track: NowPlaying | null) {
           fetch: async (url) => {
             w.requests.push(url);
             await w.gate;
+            if (w.offline) throw new Error("ENOTFOUND");
             const t = w.np ?? track;
             return {
               status: 200,
@@ -191,4 +194,43 @@ test("lyrics fresh：跳过缓存重查、写回缓存，并让组件换上新�
   assert.equal(new URL(w.requests[0]!).hostname, "lrclib.net");
   assert.deepEqual((w.cache.get(slot) as { lyrics: Lyrics }).lyrics, result);
   assert.equal((w.updates.at(-1)?.[1] as { lines: unknown[] }).lines.length, 4);
+});
+
+test("断网时几路同时等同一首：只查一遍、各自收到「没查成」，不是每一路再把歌词源问一遍", async () => {
+  const single = world(track({ trackKey: "o1" }));
+  single.offline = true;
+  await assert.rejects(run("lyrics", single.make()));
+  const once = single.requests.length;
+  assert.ok(once > 0);
+
+  const w = world(track({ trackKey: "o2" }));
+  w.offline = true;
+  const results = await Promise.allSettled([run("lyrics", w.make()), run("lyrics", w.make()), run("lyrics", w.make())]);
+  assert.deepEqual(results.map((r) => r.status), ["rejected", "rejected", "rejected"]);
+  assert.deepEqual(results.map((r) => (r as PromiseRejectedResult).reason.name), ["LyricsUnreachable", "LyricsUnreachable", "LyricsUnreachable"]);
+  assert.equal(w.requests.length, once, "三路共用那一次查找");
+});
+
+test("别的调用那次被取消了：还在等的这一路自己再查，不跟着失败", async () => {
+  const w = world(track({ trackKey: "o3" }));
+  let open!: () => void;
+  w.gate = new Promise((r) => {
+    open = r;
+  });
+  const first = new AbortController();
+  const a = run("lyrics", w.make(first.signal));
+  await new Promise((r) => setTimeout(r, 5));
+  const b = run("lyrics", w.make());
+  first.abort();
+  open();
+  await assert.rejects(a);
+  assert.equal(((await b) as Lyrics).songId, "42");
+});
+
+test("页面查到了组件之前没查成的那首：组件也换上", async () => {
+  const w = world(track({ trackKey: "o4" }));
+  const got = (await run("lyrics", w.make(), { trackKey: "o4" })) as Lyrics;
+  assert.equal(got.songId, "42");
+  assert.deepEqual(w.updates.map(([id]) => id), ["two-lines", "transparent-lyrics"]);
+  assert.equal((w.updates[0]?.[1] as { lines: unknown[] }).lines.length, 4);
 });
