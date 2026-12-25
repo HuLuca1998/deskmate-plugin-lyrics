@@ -288,6 +288,14 @@ export function mountPlayerView(opts) {
         syncProgress();
         document.body.dataset.state = s.state;
         title.textContent = np?.title ?? opts.emptyTitle?.() ?? "";
+        if (!np) {
+            // 没在放了：左下角的「1:23 / 4:05」不留着（帧循环这时不跑，得在这里清）
+            elapsed.textContent = "";
+            total.textContent = "";
+            lastSecond = -1;
+            for (const name of ["aria-valuenow", "aria-valuemax", "aria-valuetext"])
+                opts.bar.removeAttribute(name);
+        }
         sub.textContent = np ? [np.artist, np.album].filter(Boolean).join(" — ") : "";
         opts.onRender?.();
         if (np?.artwork !== lastArt) {
