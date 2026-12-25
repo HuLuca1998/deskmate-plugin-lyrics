@@ -1,10 +1,13 @@
 import { searchLyrics } from "../index.js";
+import { allSources } from "../model.js";
 // 歌词的取和存：
 // - 歌词存在 ctx.cache（~/.deskmate/cache/plugins/lyrics/cache.json，上限 16 MB），与用户配置/偏移完全隔离；
 // - 单曲按哈希槽（s:<规范歌名歌手> / t:<trackKey>）独立键读写，避免每次切歌全量读写整包缓存；
 // - 最多留 MAX_CACHED（500）首，命中有歌词时永不过期并刷新 LRU 时间，常听的歌几乎永远不用重拉；
 // - 跨播放器播放同一首歌（歌名+歌手+相近时长一致）也能直接命中同一份本地缓存；
 // - 查不到（null）只保留 MISS_TTL_MS（30 分钟），避免偶发断网后一直当成没词；
+// - 差一档的结果（不带时间轴的、可能配的是另一个版本的）留 WEAK_TTL_MS（7 天）再查一次，查不到更好的就接着用；
+// - 读回来的每一条都逐项检查（readLyrics）：盘上坏了、以后模型改了字段的当没缓存，不把怪东西交给页面；
 // - 升级后首次读取会自动把旧版 ctx.data("lyrics") 里的缓存迁到 ctx.cache 并释放 data.json 空间。
 // 命令和页面都用这一份：命令查词、写缓存，页面先读缓存，没有才 ctx.call 让命令去查。
 const MAX_CACHED = 500;
@@ -15,6 +18,10 @@ const LRU_KEY = "lru";
 const MISS_TTL_MS = 30 * 60_000;
 // 命中后距离上次触碰超过 1 小时再更新 LRU，免得暂停/续播反复写盘
 const LRU_TOUCH_INTERVAL_MS = 60 * 60_000;
+// 不带时间轴的、可能配的是另一个版本的：过这么久再查一次，说不定曲库里补上好的了
+const WEAK_TTL_MS = 7 * 24 * 3_600_000;
+// 单曲偏移最多留几首
+const MAX_OFFSETS = 200;
 const migrated = new WeakSet();
 function record(v) {
     return typeof v === "object" && v !== null && !Array.isArray(v) ? v : {};
@@ -59,9 +66,89 @@ function candidateSlots(keyOrRef) {
 function primarySlot(ref) {
     return songSlot(ref) ?? trackSlot(ref.trackKey);
 }
-function isCached(v) {
+const finite = (v) => typeof v === "number" && Number.isFinite(v);
+function readWord(v) {
     const r = record(v);
-    return typeof r.at === "number" && (r.lyrics === null || (typeof r.lyrics === "object" && r.lyrics !== null));
+    if (typeof r.text !== "string" || !finite(r.startMs) || !finite(r.endMs))
+        return undefined;
+    return { text: r.text, startMs: r.startMs, endMs: r.endMs };
+}
+function readLine(v) {
+    const r = record(v);
+    if (typeof r.text !== "string" || !finite(r.startMs) || !finite(r.endMs))
+        return undefined;
+    const line = { startMs: r.startMs, endMs: r.endMs, text: r.text };
+    if (Array.isArray(r.words) && r.words.length > 0) {
+        const words = [];
+        for (const raw of r.words) {
+            const w = readWord(raw);
+            if (!w)
+                return undefined;
+            words.push(w);
+        }
+        line.words = words;
+    }
+    if (typeof r.translation === "string")
+        line.translation = r.translation;
+    return line;
+}
+function readMatched(v) {
+    const r = record(v);
+    if (typeof r.title !== "string" || typeof r.album !== "string" || !Array.isArray(r.artists))
+        return undefined;
+    const m = { title: r.title, artists: r.artists.filter((a) => typeof a === "string"), album: r.album };
+    if (finite(r.durationMs))
+        m.durationMs = r.durationMs;
+    return m;
+}
+/**
+ * 存盘读回来的一份歌词：逐项看类型，照模型重新拼一份干净的；有一项不对整份不要（当没缓存，重查）。
+ * 以前只看「lyrics 是个对象」，盘上坏了的数据会一路走到页面的 lines.map 才抛错。行必须按起点升序（lineIndexAt 靠它二分）。
+ */
+export function readLyrics(v) {
+    const r = record(v);
+    if (!allSources.includes(r.source) || typeof r.songId !== "string" || !Array.isArray(r.lines))
+        return undefined;
+    if (typeof r.synced !== "boolean" || typeof r.wordByWord !== "boolean")
+        return undefined;
+    const lines = [];
+    for (const raw of r.lines) {
+        const line = readLine(raw);
+        if (!line || line.startMs < (lines.at(-1)?.startMs ?? 0))
+            return undefined;
+        lines.push(line);
+    }
+    const out = { source: r.source, songId: r.songId, lines, synced: r.synced, wordByWord: r.wordByWord };
+    const matched = readMatched(r.matched);
+    if (matched)
+        out.matched = matched;
+    if (r.doubt === true)
+        out.doubt = true;
+    return out;
+}
+function readCached(v) {
+    const r = record(v);
+    if (!finite(r.at))
+        return undefined;
+    if (r.lyrics === null)
+        return { lyrics: null, at: r.at };
+    const lyrics = readLyrics(r.lyrics);
+    return lyrics ? { lyrics, at: r.at } : undefined;
+}
+// 差一档的结果：能用，但值得过一阵再查查有没有更好的
+const isWeak = (lyrics) => !lyrics.synced || lyrics.doubt === true;
+function expired(entry, now) {
+    if (entry.lyrics === null)
+        return now - entry.at > MISS_TTL_MS;
+    return isWeak(entry.lyrics) && now - entry.at > WEAK_TTL_MS;
+}
+// 同一个进程里并发的几条命令（页面要歌词、组件触发器）各自读改写 LRU 表、偏移表会互相盖掉：排成一条链，一个做完再做下一个。
+// 跨进程、页面和命令之间管不到（各是各的模块实例），那边丢一次 LRU 时间不要紧。
+let writeQueue = Promise.resolve();
+function queued(fn) {
+    const run = writeQueue.then(fn, fn);
+    writeQueue = run.catch(() => { });
+    return run;
 }
 function readLruMap(raw) {
     const out = {};
@@ -83,12 +170,13 @@ async function ensureMigrated(ctx) {
             return;
         const lru = readLruMap(await ctx.cache.read(LRU_KEY));
         for (const [trackKey, raw] of entries) {
-            if (!isCached(raw))
+            const entry = readCached(raw);
+            if (!entry)
                 continue;
             const slot = trackSlot(trackKey);
             if (lru[slot] === undefined) {
-                await ctx.cache.write(slot, raw);
-                lru[slot] = raw.at;
+                await ctx.cache.write(slot, entry);
+                lru[slot] = entry.at;
             }
         }
         await ctx.cache.write(LRU_KEY, lru);
@@ -98,12 +186,14 @@ async function ensureMigrated(ctx) {
         // 迁移失败不影响主流程，下次再试
     }
 }
-async function touchLru(ctx, slot, now) {
-    const lru = readLruMap(await ctx.cache.read(LRU_KEY));
-    if (lru[slot] !== undefined && now - lru[slot] < LRU_TOUCH_INTERVAL_MS)
-        return;
-    lru[slot] = now;
-    await ctx.cache.write(LRU_KEY, lru);
+function touchLru(ctx, slot, now) {
+    return queued(async () => {
+        const lru = readLruMap(await ctx.cache.read(LRU_KEY));
+        if (lru[slot] !== undefined && now - lru[slot] < LRU_TOUCH_INTERVAL_MS)
+            return;
+        lru[slot] = now;
+        await ctx.cache.write(LRU_KEY, lru);
+    });
 }
 async function evictOverflow(ctx, lru, limit) {
     const sorted = Object.entries(lru).sort((a, b) => b[1] - a[1]);
@@ -116,22 +206,24 @@ async function evictOverflow(ctx, lru, limit) {
     }
     return Object.fromEntries(kept);
 }
-async function writeCacheSlot(ctx, slot, entry, maxEntries = MAX_CACHED) {
-    const lru = readLruMap(await ctx.cache.read(LRU_KEY));
-    lru[slot] = entry.at;
-    const trimmed = await evictOverflow(ctx, lru, maxEntries);
-    try {
-        await ctx.cache.write(slot, entry);
-    }
-    catch {
-        // 若接近 16 MB 限额，腾出最旧的 20% 后重试一次
-        const reduced = await evictOverflow(ctx, trimmed, Math.max(10, Math.floor(Object.keys(trimmed).length * 0.8)));
-        reduced[slot] = entry.at;
-        await ctx.cache.write(slot, entry);
-        await ctx.cache.write(LRU_KEY, reduced);
-        return;
-    }
-    await ctx.cache.write(LRU_KEY, trimmed);
+function writeCacheSlot(ctx, slot, entry, maxEntries = MAX_CACHED) {
+    return queued(async () => {
+        const lru = readLruMap(await ctx.cache.read(LRU_KEY));
+        lru[slot] = entry.at;
+        const trimmed = await evictOverflow(ctx, lru, maxEntries);
+        try {
+            await ctx.cache.write(slot, entry);
+        }
+        catch {
+            // 若接近 16 MB 限额，腾出最旧的 20% 后重试一次
+            const reduced = await evictOverflow(ctx, trimmed, Math.max(10, Math.floor(Object.keys(trimmed).length * 0.8)));
+            reduced[slot] = entry.at;
+            await ctx.cache.write(slot, entry);
+            await ctx.cache.write(LRU_KEY, reduced);
+            return;
+        }
+        await ctx.cache.write(LRU_KEY, trimmed);
+    });
 }
 // 命令的 ctx.http.fetch 由 Node fetch 实现，能带各源需要的 Referer、User-Agent、Cookie。
 function hostHttp(ctx) {
@@ -141,14 +233,16 @@ function hostHttp(ctx) {
         ...(req.body !== undefined ? { body: req.body } : {}),
     });
 }
-// 缓存里的一首：歌词；null 是查过、没有；undefined 是没查过或「没有」已经过期
+// 查词那层要留过进程的小东西（QQ 的匿名会话）放 ctx.cache：主人清缓存时一起清掉
+function cacheStore(ctx) {
+    return { read: (key) => ctx.cache.read(key), write: (key, value) => ctx.cache.write(key, value) };
+}
+// 缓存里的一首：歌词；null 是查过、没有；undefined 是没查过、过期了、或读回来的不成样子
 export async function cachedLyrics(ctx, keyOrRef, now = Date.now()) {
     await ensureMigrated(ctx);
     for (const slot of candidateSlots(keyOrRef)) {
-        const hit = await ctx.cache.read(slot);
-        if (!isCached(hit))
-            continue;
-        if (hit.lyrics === null && now - hit.at > MISS_TTL_MS)
+        const hit = readCached(await ctx.cache.read(slot));
+        if (!hit || expired(hit, now))
             continue;
         // 等它写完再回：命令回了进程就可能被收掉，不能留没写完的
         if (hit.lyrics !== null)
@@ -156,6 +250,19 @@ export async function cachedLyrics(ctx, keyOrRef, now = Date.now()) {
         return hit.lyrics;
     }
     return undefined;
+}
+// 缓存里这首原来有过的那份歌词，不管过没过期：重查没查到更好的时候接着用它
+async function keptLyrics(ctx, ref) {
+    for (const slot of candidateSlots(ref)) {
+        const hit = readCached(await ctx.cache.read(slot).catch(() => undefined));
+        if (hit?.lyrics)
+            return hit.lyrics;
+    }
+    return undefined;
+}
+// 查到的结果拼成要存、要交给页面的那一份：把「配的是哪一条」「可能不是这个版本」并进歌词里
+function withMatch(result) {
+    return { ...result.lyrics, matched: result.matched, ...(result.doubt ? { doubt: true } : {}) };
 }
 // 歌词源没问成（不是查无）：页面据此显示「没查成，再试一次」，组件照没有歌词处理、下次触发再查
 export class LyricsUnreachable extends Error {
@@ -171,37 +278,61 @@ export async function loadLyrics(ctx, np, sources, opts = {}) {
         if (hit !== undefined)
             return hit;
     }
+    // 设置里把歌词源都关了：不去查，也不把「没有」记进缓存（不然重新打开源以后这首还要等 30 分钟）；原来有的接着用
+    if (sources.length === 0)
+        return (await keptLyrics(ctx, np)) ?? null;
     const stats = { failed: 0 };
     const result = await searchLyrics({
         title: np.title,
         artist: np.artist,
         ...(np.album ? { album: np.album } : {}),
         ...(np.durationMs ? { durationMs: np.durationMs } : {}),
-    }, { http: hostHttp(ctx), sources, stats, ...(opts.signal ? { signal: opts.signal } : {}) });
+    }, {
+        http: hostHttp(ctx),
+        sources,
+        stats,
+        store: cacheStore(ctx),
+        ...(ctx.log ? { log: ctx.log } : {}),
+        ...(opts.signal ? { signal: opts.signal } : {}),
+    });
     opts.signal?.throwIfAborted();
-    const lyrics = result?.lyrics ?? null;
-    // 一无所获而且有请求没问成（断网、超时、限流）：不是「查无」，不写缓存，不然这首 30 分钟内都显示没找到
-    if (lyrics === null && stats.failed > 0)
-        throw new LyricsUnreachable();
-    // 主人点「重新找歌词」想换一份，这次却没查到：原来那份好的留着，不拿「没有」把它盖掉
-    if (lyrics === null && opts.fresh) {
-        const had = await cachedLyrics(ctx, np).catch(() => undefined);
-        if (had)
-            return had;
+    let lyrics = result ? withMatch(result) : null;
+    if (lyrics === null) {
+        // 这次没查到：原来那份（过期该重查的差结果、或主人点了「重新找歌词」想换一份）留着，不拿「没有」把它盖掉
+        const had = await keptLyrics(ctx, np);
+        if (stats.failed > 0) {
+            // 一无所获而且有请求没问成（断网、超时、限流）：不是「查无」，不写缓存，不然这首 30 分钟内都显示没找到。
+            // 自动重查碰上的，原来那份照旧交回去、下次再试；主人点的「重新找」要让他知道这次没查成
+            if (had && !opts.fresh)
+                return had;
+            throw new LyricsUnreachable();
+        }
+        lyrics = had ?? null;
     }
-    const entry = { lyrics, at: Date.now() };
-    await ensureMigrated(ctx);
-    await writeCacheSlot(ctx, primarySlot(np), entry, opts.maxCached ?? MAX_CACHED);
+    // 写不进缓存（配额满了、盘满了）不该连累这一次：歌词已经在手里，照样交回去，只是下次还得再查
+    try {
+        await ensureMigrated(ctx);
+        await writeCacheSlot(ctx, primarySlot(np), { lyrics, at: Date.now() }, opts.maxCached ?? MAX_CACHED);
+    }
+    catch (e) {
+        ctx.log?.("lyrics cache write failed:", e?.message ?? String(e));
+    }
     return lyrics;
 }
 // 这一首单独调的偏移（毫秒）：桌面卡片上的 − / + 调的是它，存在 data.json（清理缓存时保留）
 export async function trackOffset(ctx, key) {
     const v = record(await ctx.data.read(OFFSETS_KEY))[key];
-    return typeof v === "number" && Number.isFinite(v) ? v : 0;
+    return finite(v) ? v : 0;
 }
-export async function saveTrackOffset(ctx, key, ms) {
-    const offsets = { ...record(await ctx.data.read(OFFSETS_KEY)), [key]: ms };
-    // 偏移只留最近的两百首，免得把 1MB data.json 吃掉
-    const kept = Object.entries(offsets).slice(-200);
-    await ctx.data.write(OFFSETS_KEY, Object.fromEntries(kept));
+// 偏移只留最近的两百首，免得把 1MB data.json 吃掉；调回 0 的不占位置。
+// 刚存的这一首一定留下：对象里长得像整数的键永远排最前，以前按「最后 200 个」裁，trackKey 是纯数字的播放器存满以后
+// 刚存进去的那条当场就被裁掉。
+export function saveTrackOffset(ctx, key, ms) {
+    return queued(async () => {
+        const others = Object.entries(record(await ctx.data.read(OFFSETS_KEY))).filter(([k, v]) => k !== key && finite(v) && v !== 0);
+        const kept = others.slice(-(MAX_OFFSETS - 1));
+        if (finite(ms) && ms !== 0)
+            kept.push([key, ms]);
+        await ctx.data.write(OFFSETS_KEY, Object.fromEntries(kept));
+    });
 }

@@ -28,6 +28,17 @@ export interface Lyrics {
   synced: boolean;
   // 至少一部分行带逐字时间（words）。
   wordByWord: boolean;
+  // 源曲库里配到的那一条（界面说明「配的是哪一版」用）。查词那层放在 SearchResult 里，插件存缓存时并进来；老缓存没有。
+  matched?: MatchedSong;
+  // 时长或版本对不上、可能配的是另一个版本（match.ts mayBeOtherVersion）：歌词照用，界面提一句。
+  doubt?: boolean;
+}
+
+export interface MatchedSong {
+  title: string;
+  artists: string[];
+  album: string;
+  durationMs?: number;
 }
 
 // 要查歌词的那首歌，通常来自播放器上报。

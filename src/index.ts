@@ -8,7 +8,7 @@ import {
   isCreditOnlyLrc, isRelaxedCreditLine, mayBeOtherVersion, scoreCandidate, usableWordTiming, type LyricsPayload, type LyricSource,
   type SongCandidate,
 } from "./match.ts";
-import { allSources, type LyricLine, type Lyrics, type SourceName, type Track } from "./model.ts";
+import { allSources, type LyricLine, type Lyrics, type MatchedSong, type SourceName, type Track } from "./model.ts";
 import { anyArtistMatches, lyricTitleAccepted } from "./names.ts";
 import { isTranslationNotice, lrcTimestampRe, parseLrc, parseLrcOffsetMs } from "./parse/lrc.ts";
 import { lrclibSource } from "./sources/lrclib.ts";
@@ -16,7 +16,7 @@ import { neteaseSource } from "./sources/netease.ts";
 import { qqSource } from "./sources/qq.ts";
 
 export type { HttpFn, HttpRequest, HttpResponse, KeyValue } from "./http.ts";
-export type { LyricLine, LyricWord, Lyrics, SourceName, Track } from "./model.ts";
+export type { LyricLine, LyricWord, Lyrics, MatchedSong, SourceName, Track } from "./model.ts";
 export { parseLrc } from "./parse/lrc.ts";
 export { parseYrc } from "./parse/yrc.ts";
 export { parseQrc } from "./parse/qrc.ts";
@@ -45,7 +45,7 @@ export interface SearchResult {
   // 打分（match.ts scoreCandidate）。纯文本兜底没有分数，记 0。
   score: number;
   // 选中的那条曲目在源曲库里的样子，给界面说明「配的是哪一版」。
-  matched: { title: string; artists: string[]; album: string; durationMs?: number };
+  matched: MatchedSong;
   // 时长或版本对不上、可能配的是另一个版本（match.ts mayBeOtherVersion）：照样交出去，界面据此提一句。
   doubt: boolean;
 }
