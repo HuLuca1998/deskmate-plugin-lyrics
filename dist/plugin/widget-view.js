@@ -24,10 +24,11 @@ function shiftWords(line, offsetMs) {
 }
 /**
  * 整首歌词 → 交给宿主的 lines。和 2.x 按句推时显示的一样：
- * 第一句之前、开头的署名行（词：某某）、中间的空行都显示歌名（title）；连着的几句歌名并成一句。
+ * 第一句之前、开头的抬头和署名行（歌名 - 歌手、词：某某）、中间的空行都显示歌名（title）；连着的几句歌名并成一句。
+ * song 是正在放的这首，用来认 QQ 的「歌名 - 歌手」抬头行。
  */
-export function timedLines(lines, title, offsetMs, second) {
-    const credits = creditCount(lines);
+export function timedLines(lines, title, offsetMs, second, song) {
+    const credits = creditCount(lines, song);
     const name = clip(title);
     const out = [];
     const add = (i, line) => {
@@ -123,12 +124,12 @@ export function lyricsView(np, lyrics, settings, extraMs, now) {
     const source = lyrics?.synced ? lyrics.lines : [];
     if (!source.length)
         return { shape: "lyrics", line: { text: clip(title) }, ...clock };
-    const timed = timedLines(source, title, offsetMs, settings.second);
+    const timed = timedLines(source, title, offsetMs, settings.second, np);
     const current = indexAt(timed, positionMs);
     const at = timed[current];
     // 署名行之前的上一句、第二行：照 2.x 的算法（宿主有 lines 时自己挑，这几项只是给第一眼）
     const index = lineIndexAt(source, positionMs + offsetMs);
-    const credits = creditCount(source);
+    const credits = creditCount(source, np);
     const prev = index > credits ? previousLine(source, index, credits) : undefined;
     const base = {
         shape: "lyrics",

@@ -52,6 +52,34 @@ test("署名行：只认开头那几行，歌词里带冒号的不算", () => {
   assert.equal(creditCount([mk("词：周杰伦"), mk("曲: 周杰伦"), mk(""), mk("编曲：林迈可"), mk("故事的小黄花")]), 4);
   assert.equal(creditCount([mk("故事的小黄花"), mk("词：周杰伦")]), 0, "第一句真歌词之后的不算");
   assert.equal(creditCount([mk("那天晚上我在路边听见他说：我爱你")]), 0, "冒号前太长的不算");
-  assert.equal(creditCount([mk("Lyrics by: someone")]), 0, "冒号前带空格的不算");
+  assert.equal(creditCount([mk("And then she told me: goodbye")]), 0, "冒号前带空格的一句话不算");
+  assert.equal(creditCount([mk("Written by：Max Martin"), mk("Lyrics by: someone"), mk("Vocal：某某"), mk("OP：某公司"), mk("hello")]), 4, "英文写法、表里没有的名头");
   assert.equal(creditCount([]), 0);
+});
+
+test("署名行：QQ 的「歌名 - 歌手」抬头不再把后面的署名挡住", () => {
+  const mk = (text: string): LyricLine => ({ startMs: 0, endMs: 0, text });
+  const qq = [mk("晴天 - 周杰伦"), mk("词：周杰伦"), mk("曲：周杰伦"), mk("编曲：周杰伦"), mk("故事的小黄花")];
+  assert.equal(creditCount(qq), 4, "抬头后面跟着署名：抬头和署名都不是歌词");
+  // 抬头后面直接是歌词：要对得上正在放的这首才算抬头
+  const bare = [mk("晴天 - 周杰伦"), mk("故事的小黄花"), mk("从出生那年就飘着")];
+  assert.equal(creditCount(bare), 0, "没有旁证时不敢认");
+  assert.equal(creditCount(bare, { title: "晴天", artist: "周杰伦" }), 1);
+  assert.equal(creditCount([mk("合唱曲 - 甲/乙"), mk("第一句")], { title: "合唱曲", artist: "甲" }), 1, "歌手那半边一边包含另一边");
+  assert.equal(creditCount(bare, { title: "别的歌", artist: "周杰伦" }), 0);
+  assert.equal(creditCount(bare, { title: "晴天", artist: "别人" }), 0);
+  assert.equal(creditCount(bare, { title: "晴天", artist: "" }), 0, "不知道歌手时不认");
+  // 第一句就是带破折号的歌词
+  const lyric = [mk("Hello - it's me"), mk("I was wondering")];
+  assert.equal(creditCount(lyric, { title: "Hello", artist: "Adele" }), 0);
+  // 抬头只认第一句；中间的「X - Y」是歌词
+  assert.equal(creditCount([mk("词：甲"), mk("晴天 - 周杰伦"), mk("曲：乙"), mk("第一句")]), 1);
+  assert.equal(creditCount([mk(""), mk("晴天 - 周杰伦"), mk(""), mk("词：周杰伦"), mk("第一句")]), 4, "夹着空行也认");
+});
+
+test("署名行：对唱标签和歌词里的对话不是署名", () => {
+  const mk = (text: string): LyricLine => ({ startMs: 0, endMs: 0, text });
+  assert.equal(creditCount([mk("他说：你好吗"), mk("我说：还好"), mk("然后")]), 0, "头两句是对话：以前被当署名，变小变灰");
+  assert.equal(creditCount([mk("男：第一句"), mk("女：第二句")]), 0);
+  assert.equal(creditCount([mk("词：甲"), mk("妈妈问：你去哪儿"), mk("第二句")]), 1, "署名之后的对话是第一句歌词");
 });

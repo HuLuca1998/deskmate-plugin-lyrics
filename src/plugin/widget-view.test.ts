@@ -175,3 +175,21 @@ test("很长的逐字歌词：交出去的整份在宿主上限内、每一项�
   const tooMany = lyricsView(np, bigSong(10, 201), readSettings({}), 0, 0);
   assert.ok(tooMany.lines?.every((l) => !l.words), "一句超过 200 个字的只留句级");
 });
+
+test("QQ 的歌词：开头的「歌名 - 歌手」抬头和词曲署名都不当歌词交给组件", () => {
+  const qq = [
+    line(0, "晴天 - 周杰伦", { words: [{ text: "晴天 - 周杰伦", startMs: 0, endMs: 800 }] }),
+    line(1000, "词：周杰伦"),
+    line(2000, "曲：周杰伦"),
+    line(29_000, "故事的小黄花"),
+    line(32_000, "从出生那年就飘着"),
+  ];
+  const view = lyricsView({ ...np, positionMs: 1500 }, synced(qq), readSettings({}), 0, 1000);
+  assert.deepEqual(view.lines?.map((l) => l.text), ["晴天 — 周杰伦", "故事的小黄花", "从出生那年就飘着"]);
+  assert.equal(view.line.text, "晴天 — 周杰伦", "还在署名里：大字是歌名，不是「词：周杰伦」");
+  assert.equal(view.line.words, undefined);
+  // 抬头后面直接是歌词（没有署名行）：靠正在放的这首的歌名歌手认出来
+  const bare = [line(0, "晴天 - 周杰伦"), line(29_000, "故事的小黄花"), line(32_000, "从出生那年就飘着")];
+  const out = lyricsView({ ...np, positionMs: 100 }, synced(bare), readSettings({}), 0, 1000);
+  assert.deepEqual(out.lines?.map((l) => l.text), ["晴天 — 周杰伦", "故事的小黄花", "从出生那年就飘着"]);
+});

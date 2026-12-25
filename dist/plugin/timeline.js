@@ -1,3 +1,5 @@
+import { isRelaxedCreditLine, isSungLabelLine } from "../match.js";
+import { normLoose } from "../names.js";
 // 按播放位置找歌词：命令交「歌词」组件、菜单页和桌面卡片的滚动与逐字填色都用这一份，不各写各的。
 // 现在唱到第几句：起点不晚于 posMs 的最后一句；第一句还没开始时回 -1。
 // lines 按 startMs 升序（数据层保证）；二分查找，每帧调也不费事。
@@ -48,16 +50,59 @@ export function previousLine(lines, index, credits) {
     return undefined;
 }
 // 署名行：QQ、网易云的歌词开头常带「词：某某」「编曲：某某」这类行，它们不是歌词。
-// 认法：冒号前是一个不太长、不带空格的名头，冒号后有内容。只在第一句真歌词之前认，免得误伤歌词里的冒号。
-const CREDIT = /^[^\s：:]{1,10}\s*[：:]\s*\S/;
-export function creditCount(lines) {
+// 认法两条，认上一条就算：
+// - 数据层的 isRelaxedCreditLine（中文职务、「written by」这类英文写法、OP / SP、双语职务名）；
+// - 冒号前是一个不太长、不带空格的名头，冒号后有内容（「Vocal：某某」「Mix：某某」这类表里没有的）。
+// 对唱标签（男：/ 女：/ 合：）和歌词里的对话（我说：/ 妈妈问：）不算——以前头两句是这种句式的歌会被当成署名、变小变灰。
+// 只在第一句真歌词之前认，免得误伤歌词里的冒号。
+const LABELED = /^[^\s：:]{1,10}\s*[：:]\s*\S/;
+function isCredit(text) {
+    if (isRelaxedCreditLine(text))
+        return true;
+    return LABELED.test(text) && !isSungLabelLine(text);
+}
+// QQ 的歌词第 0 行固定是「歌名 - 歌手」的抬头，没有冒号：不认它的话后面的「词：/ 曲：」全被它挡住、当成歌词大字显示。
+// 「X - Y」也可能就是一句歌词，所以要有旁证才算：后面紧跟着署名行，或者它正好是这首歌的歌名加歌手（song 由调用方给）。
+const HEADING = /^\S.*\s-\s.*\S$/;
+function isHeading(text, next, song) {
+    if (!HEADING.test(text))
+        return false;
+    if (next !== undefined && isCredit(next))
+        return true;
+    if (!song)
+        return false;
+    const cut = text.lastIndexOf(" - ");
+    const title = normLoose(song.title);
+    const artist = normLoose(song.artist);
+    const tail = normLoose(text.slice(cut + 3));
+    if (!title || !artist || !tail || normLoose(text.slice(0, cut)) !== title)
+        return false;
+    // 歌手那半边两边写法常不一样（「A/B」对「A」）：一边包含另一边就算
+    return tail.includes(artist) || artist.includes(tail);
+}
+// 开头有几行不是歌词（抬头、署名、夹在中间的空行）。song 是正在放的这首，用来认 QQ 的抬头行。
+export function creditCount(lines, song) {
     let n = 0;
-    for (const line of lines) {
-        const text = line.text.trim();
-        if (text === "" || CREDIT.test(text))
+    let first = true;
+    for (let i = 0; i < lines.length; i++) {
+        const text = lines[i].text.trim();
+        if (text === "") {
             n++;
-        else
+            continue;
+        }
+        if (first) {
+            first = false;
+            let next;
+            for (let j = i + 1; j < lines.length && next === undefined; j++)
+                next = lines[j].text.trim() || undefined;
+            if (isHeading(text, next, song)) {
+                n++;
+                continue;
+            }
+        }
+        if (!isCredit(text))
             break;
+        n++;
     }
     return n;
 }
