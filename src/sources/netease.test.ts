@@ -99,3 +99,20 @@ test("取词：纯文本歌词留作无时间兜底，纯音乐占位不要", ()
   assert.equal(payloadFromLyricResponse({ lrc: { lyric: "第一句\n第二句\n第三句" } }).plain, "第一句\n第二句\n第三句");
   assert.equal(payloadFromLyricResponse({ lrc: { lyric: "[00:00.00] 作曲 : 甲\n[00:01.00]纯音乐，请欣赏" } }).plain, undefined);
 });
+
+test("脏数据：搜索结果和署名行里类型不对的字段当没有，不抛错", () => {
+  assert.deepEqual(songsFromSearch({ result: { songs: [
+    null, "x", { id: "1", name: "id 不是数字的不要" },
+    { id: 1, name: 123, artists: "x", album: "y", duration: "283520" },
+    { id: 2, name: "好的", ar: [{ name: "甲" }, { name: 5 }, null], al: { name: "专辑" }, dt: 1000 },
+  ] } }), [
+    { source: "netease", songId: "1", title: "", artists: [], album: "" },
+    { source: "netease", songId: "2", title: "好的", artists: ["甲"], album: "专辑", durationMs: 1000 },
+  ]);
+  assert.deepEqual(songsFromSearch(null), []);
+  assert.deepEqual(songsFromSearch({ result: { songs: "nope" } }), []);
+  assert.equal(neteaseV1LyricLines('{"t":0,"c":"abc"}\n[00:01.00]a'), "[00:01.00]a", "c 不是数组：这行署名读不出来就丢掉");
+  assert.equal(neteaseV1LyricLines('{"t":0,"c":[null,5,{"tx":7},{"tx":"作词: 甲"}]}'), "[00:00.00] 作词 : 甲");
+  assert.equal(neteaseV1LyricLines('{not json\n[1,2]\n{"x":1}\n[00:01.00]a'), "[1,2]\n[00:01.00]a", "解不开的、没有字的署名行跳过");
+  assert.deepEqual(payloadFromLyricResponse({ lrc: "not an object", tlyric: { lyric: 5 }, yrc: null }), { lrc: "" });
+});

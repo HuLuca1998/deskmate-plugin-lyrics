@@ -3,7 +3,7 @@
 // 移植自 Yudaotor/lyrimuse 的 lyrimuse-engine/lrclib.go：resolveLRCLIBLyric 的三级降级、lrclibGet、lrclibDurationParam、
 // lrclibSearch（标题变体并发搜）、pickLRCLIBSearchResultDetailed（四道门 + 按时长挑最近）。
 // 没搬：503 / 429 按 Retry-After 重试、lyricsfile（YAML 里的逐字与罗马音）、繁简两种写法各查一遍。
-import { requestJson } from "../http.js";
+import { asNumber, asRecord, requestJson } from "../http.js";
 import { sourceDurationFits } from "../match.js";
 import { anyArtistMatches, lyricTitleAccepted, searchTitleVariants, versionTagsMismatch } from "../names.js";
 import { isTimedLrc } from "../parse/lrc.js";
@@ -14,6 +14,39 @@ const headers = { "User-Agent": "deskmate-plugin-lyrics/0.7 (+https://github.com
 export function durationParam(durationMs) {
     const s = (durationMs ?? 0) / 1000;
     return s >= 1 && s <= 3600 ? s.toFixed(2) : undefined;
+}
+// LRCLIB 是社区库，应答里什么都可能有：逐项看类型，读不出来的字段当没有，不是对象的整条不要。
+// 以前直接 `as LrclibItem`，一条脏数据（数组里一个 null、syncedLyrics 是个对象）就抛 TypeError，这一源整次没结果。
+export function readItem(v) {
+    const r = asRecord(v);
+    if (!r)
+        return undefined;
+    const text = (x) => (typeof x === "string" ? x : undefined);
+    const it = {};
+    const id = asNumber(r.id);
+    if (id !== undefined)
+        it.id = id;
+    const trackName = text(r.trackName);
+    if (trackName !== undefined)
+        it.trackName = trackName;
+    const artistName = text(r.artistName);
+    if (artistName !== undefined)
+        it.artistName = artistName;
+    const albumName = text(r.albumName);
+    if (albumName !== undefined)
+        it.albumName = albumName;
+    const duration = asNumber(r.duration);
+    if (duration !== undefined)
+        it.duration = duration;
+    if (r.instrumental === true)
+        it.instrumental = true;
+    const synced = text(r.syncedLyrics);
+    if (synced !== undefined)
+        it.syncedLyrics = synced;
+    const plain = text(r.plainLyrics);
+    if (plain !== undefined)
+        it.plainLyrics = plain;
+    return it;
 }
 function toCandidate(it) {
     const synced = it.syncedLyrics ?? "";
@@ -42,13 +75,14 @@ async function lrclibGet(ctx, track, album) {
     const d = durationParam(track.durationMs);
     if (d)
         url += `&duration=${d}`;
-    const data = await requestJson(ctx, { url, headers });
-    return data && typeof data === "object" && !Array.isArray(data) ? data : undefined;
+    return readItem(await requestJson(ctx, { url, headers }));
 }
 async function lrclibSearchItems(ctx, artist, title) {
     const url = `https://lrclib.net/api/search?artist_name=${encodeURIComponent(artist)}&track_name=${encodeURIComponent(title)}`;
     const data = await requestJson(ctx, { url, headers });
-    return Array.isArray(data) ? data : [];
+    if (!Array.isArray(data))
+        return [];
+    return data.map(readItem).filter((it) => it !== undefined);
 }
 // lrclibSearchDurationTolerance：跟打分层时长闸同值，挑一个下游注定因时长对不上而丢掉的候选毫无意义。
 const searchDurationTolerance = 0.25;
@@ -110,13 +144,8 @@ export const lrclibSource = {
         const c = chosen ? toCandidate(chosen) : undefined;
         return c ? [c] : [];
     },
-    async fetchLyrics(cand, _track, ctx) {
-        if (cand.prefetched)
-            return cand.prefetched;
-        if (!cand.songId)
-            return undefined;
-        const data = await requestJson(ctx, { url: `https://lrclib.net/api/get/${encodeURIComponent(cand.songId)}`, headers });
-        const c = data && typeof data === "object" ? toCandidate(data) : undefined;
-        return c?.prefetched;
+    // 搜索应答里已经带着歌词（toCandidate 一定填 prefetched），这里不发请求
+    async fetchLyrics(cand) {
+        return cand.prefetched;
     },
 };

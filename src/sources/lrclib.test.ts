@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { HttpRequest, HttpResponse, SourceContext } from "../http.ts";
-import { durationParam, lrclibSource, pickSearchResult, type LrclibItem } from "./lrclib.ts";
+import { durationParam, lrclibSource, pickSearchResult, readItem, type LrclibItem } from "./lrclib.ts";
 
 function fakeHttp(route: (u: URL) => [number, unknown]): SourceContext & { seen: string[] } {
   const seen: string[] = [];
@@ -89,4 +89,24 @@ test("搜索：get 只有纯文本时记作兜底，search 挑出带时间轴的
 test("搜索：明说纯音乐时这一源没有歌词", async () => {
   const ctx = fakeHttp(() => [200, { id: 9, trackName: "Interlude", artistName: "Michael Jackson", duration: 60, instrumental: true }]);
   assert.deepEqual(await lrclibSource.search(mj("Interlude", 60), ctx), []);
+});
+
+test("脏数据：类型不对的字段当没有，不是对象的整条不要，搜索不因为一条脏数据整次落空", async () => {
+  assert.equal(readItem(null), undefined);
+  assert.equal(readItem("x"), undefined);
+  assert.equal(readItem([1]), undefined);
+  assert.deepEqual(readItem({ id: "7", trackName: 5, artistName: ["a"], duration: "294", instrumental: "yes", syncedLyrics: {}, plainLyrics: null }), {});
+  assert.deepEqual(readItem({ id: 7, trackName: "T", artistName: "A", albumName: "B", duration: 294, instrumental: true, syncedLyrics: lrc, plainLyrics: "p" }),
+    { id: 7, trackName: "T", artistName: "A", albumName: "B", duration: 294, instrumental: true, syncedLyrics: lrc, plainLyrics: "p" });
+
+  const ctx = fakeHttp((u) => {
+    if (u.pathname === "/api/get") return [404, ""];
+    return [200, [null, 7, "x", { trackName: "Billie Jean", artistName: "Michael Jackson", duration: 294, syncedLyrics: {} },
+      { id: 3, trackName: "Billie Jean", artistName: "Michael Jackson", duration: 294, syncedLyrics: lrc }]];
+  });
+  const got = await lrclibSource.search(mj("Billie Jean", 294), ctx);
+  assert.deepEqual(got.map((c) => c.songId), ["3"]);
+
+  const odd = fakeHttp((u) => (u.pathname === "/api/get" ? [200, { trackName: "Billie Jean", artistName: "Michael Jackson", syncedLyrics: 5 }] : [200, { not: "a list" }]));
+  assert.deepEqual(await lrclibSource.search(mj("Billie Jean", 294), odd), []);
 });

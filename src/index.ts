@@ -3,7 +3,7 @@
 // 编排对应 Yudaotor/lyrimuse 的 lyrimuse-engine/enrich.go（各源并发、收齐后统一打分挑冠军），
 // 只保留核心：没有缓存、重试轮、跨源共识与印证。
 
-import type { HttpFn, SearchStats, SourceContext } from "./http.ts";
+import { isAbort, type HttpFn, type KeyValue, type SearchStats, type SourceContext } from "./http.ts";
 import {
   isCreditOnlyLrc, scoreCandidate, usableWordTiming, type LyricsPayload, type LyricSource, type SongCandidate,
 } from "./match.ts";
@@ -14,7 +14,7 @@ import { lrclibSource } from "./sources/lrclib.ts";
 import { neteaseSource } from "./sources/netease.ts";
 import { qqSource } from "./sources/qq.ts";
 
-export type { HttpFn, HttpRequest, HttpResponse } from "./http.ts";
+export type { HttpFn, HttpRequest, HttpResponse, KeyValue } from "./http.ts";
 export type { LyricLine, LyricWord, Lyrics, SourceName, Track } from "./model.ts";
 export { parseLrc } from "./parse/lrc.ts";
 export { parseYrc } from "./parse/yrc.ts";
@@ -30,6 +30,10 @@ export interface SearchOptions {
   // 单个请求、单个源各最多等多久（毫秒），测试里调小
   requestTimeoutMs?: number;
   sourceTimeoutMs?: number;
+  // 吞掉的错误记到哪（插件那层给 ctx.log）
+  log?: (...args: unknown[]) => void;
+  // 能跨进程留住的小抽屉（插件那层给 ctx.cache）：QQ 的匿名会话放这里
+  store?: KeyValue;
 }
 
 // 一个源里要串行试几个主机、搜完再取词：整个源也限时，超了按这一源没结果算，不拖着别的源
@@ -56,10 +60,6 @@ interface Scored {
   payload: LyricsPayload;
   score: number;
   order: number; // 源在请求里的先后，同分时稳定
-}
-
-function isAbort(e: unknown): boolean {
-  return (e as { name?: string } | undefined)?.name === "AbortError";
 }
 
 async function runSource(
@@ -95,8 +95,9 @@ async function fetchSource(src: LyricSource, track: Track, ctx: SourceContext, o
       if (score > 0) break;
     }
   } catch (e) {
-    // 取消要往外抛；别的错误（网络、源改了接口）只算这一源没结果，不拖累别的源。
-    if (isAbort(e)) throw e;
+    // 取消要往外抛；别的错误（网络、源改了接口）只算这一源没结果，不拖累别的源——但记一行，不然和「没找到」分不清。
+    if (isAbort(ctx, e)) throw e;
+    ctx.log?.("lyrics", src.name, (e as { name?: string })?.name ?? "error", (e as { message?: string })?.message ?? "");
   }
   return out;
 }
@@ -149,6 +150,8 @@ export async function searchLyrics(track: Track, opts: SearchOptions): Promise<S
     ...(opts.signal ? { signal: opts.signal } : {}),
     ...(opts.stats ? { stats: opts.stats } : {}),
     ...(opts.requestTimeoutMs ? { timeoutMs: opts.requestTimeoutMs } : {}),
+    ...(opts.log ? { log: opts.log } : {}),
+    ...(opts.store ? { store: opts.store } : {}),
   };
   const names = opts.sources ?? [...allSources];
   const limit = opts.sourceTimeoutMs ?? SOURCE_TIMEOUT_MS;

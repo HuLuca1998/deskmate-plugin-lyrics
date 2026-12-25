@@ -2,6 +2,7 @@
 //
 // 编排对应 Yudaotor/lyrimuse 的 lyrimuse-engine/enrich.go（各源并发、收齐后统一打分挑冠军），
 // 只保留核心：没有缓存、重试轮、跨源共识与印证。
+import { isAbort } from "./http.js";
 import { isCreditOnlyLrc, scoreCandidate, usableWordTiming, } from "./match.js";
 import { allSources } from "./model.js";
 import { anyArtistMatches, lyricTitleAccepted } from "./names.js";
@@ -20,9 +21,6 @@ const registry = { netease: neteaseSource, qq: qqSource, lrclib: lrclibSource };
 const maxFetchPerSource = 2;
 // 译文按起点就近贴到行上（App 的 LyricsSyncEngine 用 700ms）：网易云 / QQ 的译文与整行同一套轴，逐字那套轴会差几十毫秒。
 const translationToleranceMs = 700;
-function isAbort(e) {
-    return e?.name === "AbortError";
-}
 async function runSource(src, track, ctx, order, limitMs) {
     let timer;
     const late = new Promise((resolve) => {
@@ -54,9 +52,10 @@ async function fetchSource(src, track, ctx, order) {
         }
     }
     catch (e) {
-        // 取消要往外抛；别的错误（网络、源改了接口）只算这一源没结果，不拖累别的源。
-        if (isAbort(e))
+        // 取消要往外抛；别的错误（网络、源改了接口）只算这一源没结果，不拖累别的源——但记一行，不然和「没找到」分不清。
+        if (isAbort(ctx, e))
             throw e;
+        ctx.log?.("lyrics", src.name, e?.name ?? "error", e?.message ?? "");
     }
     return out;
 }
@@ -113,6 +112,8 @@ export async function searchLyrics(track, opts) {
         ...(opts.signal ? { signal: opts.signal } : {}),
         ...(opts.stats ? { stats: opts.stats } : {}),
         ...(opts.requestTimeoutMs ? { timeoutMs: opts.requestTimeoutMs } : {}),
+        ...(opts.log ? { log: opts.log } : {}),
+        ...(opts.store ? { store: opts.store } : {}),
     };
     const names = opts.sources ?? [...allSources];
     const limit = opts.sourceTimeoutMs ?? SOURCE_TIMEOUT_MS;

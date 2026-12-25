@@ -5,7 +5,7 @@
 //                       stripNeteaseEscapedApostrophes、「HTTP 200 但 body 里 code 非 200 = 被限流」的判据
 //   neteasefallback.go  neteaseSearchSongs 的 cloudsearch 字段归一、neteaseV1LyricLines、请求头
 // 没搬：eapi 加密写法、备用主机轮换、按端点分桶的退避节流、本地客户端曲库、封面与专辑。
-import { requestJson } from "../http.js";
+import { asArray, asNumber, asRecord, asString, noteFailed, requestJson } from "../http.js";
 import { isCreditOnlyLrc, rankSongCandidates } from "../match.js";
 import { stripParens } from "../names.js";
 import { formatLrcTimestamp, isTimedLrc } from "../parse/lrc.js";
@@ -14,31 +14,40 @@ const headers = { Referer: "https://music.163.com/", "User-Agent": "Mozilla/5.0"
 // 网易云限流时照样回 HTTP 200，拒绝写在 body 的 code 里（实测 {"result":{},"code":405}）。
 // 只看状态码会把限流当成「零首歌」，所以 code 非 0 / 200 一律当没问成。
 async function get(ctx, url) {
-    const data = await requestJson(ctx, { url, headers });
-    if (!data || typeof data !== "object")
+    const data = asRecord(await requestJson(ctx, { url, headers }));
+    if (!data)
         return undefined;
     const code = data.code;
     if (typeof code === "number" && code !== 0 && code !== 200) {
         // 被限流：记成没问成，不然一无所获时会被当成「查无」缓存 30 分钟
-        if (ctx.stats)
-            ctx.stats.failed += 1;
+        noteFailed(ctx);
         return undefined;
     }
     return data;
 }
 // search/get 一类（artists / album / duration）和 cloudsearch（ar / al / dt）两种字段名归一（neteaseSearchSongs）。
+// 应答是外面来的：逐项看类型，id 不是数字的整条不要，别的字段类型不对就当没有（以前硬转，name 是数字、artists 是字符串就抛 TypeError）。
 export function songsFromSearch(data) {
-    const songs = data?.result?.songs;
-    if (!Array.isArray(songs))
-        return [];
-    return songs.filter((s) => typeof s.id === "number").map((s) => ({
-        source: "netease",
-        songId: String(s.id),
-        title: s.name ?? "",
-        artists: (s.artists ?? s.ar ?? []).map((a) => a.name ?? "").filter(Boolean),
-        album: (s.album ?? s.al)?.name ?? "",
-        durationMs: s.duration ?? s.dt,
-    }));
+    const out = [];
+    for (const raw of asArray(asRecord(asRecord(data)?.result)?.songs)) {
+        const s = asRecord(raw);
+        const id = asNumber(s?.id);
+        if (!s || id === undefined)
+            continue;
+        const artists = Array.isArray(s.artists) ? s.artists : asArray(s.ar);
+        const c = {
+            source: "netease",
+            songId: String(id),
+            title: asString(s.name),
+            artists: artists.map((a) => asString(asRecord(a)?.name)).filter(Boolean),
+            album: asString((asRecord(s.album) ?? asRecord(s.al))?.name),
+        };
+        const durationMs = asNumber(s.duration) ?? asNumber(s.dt);
+        if (durationMs !== undefined)
+            c.durationMs = durationMs;
+        out.push(c);
+    }
+    return out;
 }
 async function searchOnce(ctx, q) {
     const query = "?type=1&limit=30&s=" + encodeURIComponent(q);
@@ -78,12 +87,14 @@ export function neteaseV1LyricLines(s) {
         }
         let credit;
         try {
-            credit = JSON.parse(t);
+            credit = asRecord(JSON.parse(t));
         }
         catch {
             continue;
         }
-        let text = (credit.c ?? []).map((c) => (typeof c.tx === "string" ? c.tx : "")).join("").trim();
+        if (!credit)
+            continue;
+        let text = asArray(credit.c).map((c) => asString(asRecord(c)?.tx)).join("").trim();
         const i = text.indexOf(":");
         if (i >= 0)
             text = `${text.slice(0, i).trim()} : ${text.slice(i + 1).trim()}`;
@@ -98,14 +109,15 @@ function unescapeApostrophes(s) {
     return s.replaceAll("\\'", "'");
 }
 function lyricField(data, key) {
-    const v = data[key]?.lyric;
-    return typeof v === "string" ? unescapeApostrophes(v) : "";
+    return unescapeApostrophes(asString(asRecord(data[key])?.lyric));
 }
+// 逐字 yrc 最多认这么长：正常一首几 KB 到三四十 KB，再长的当畸形数据，只用整行
+const MAX_YRC_CHARS = 40_000;
 // 把一份歌词接口的应答拼成 LyricsPayload。纯音乐（pureMusic 或只剩占位）留给打分层按「只有署名」判废。
 export function payloadFromLyricResponse(data) {
     const lrc = neteaseV1LyricLines(lyricField(data, "lrc"));
     const yrc = lyricField(data, "yrc");
-    const words = yrc.includes("[") && yrc.length < 40000 ? parseYrc(yrc) : [];
+    const words = yrc.includes("[") && yrc.length < MAX_YRC_CHARS ? parseYrc(yrc) : [];
     const translation = neteaseV1LyricLines(lyricField(data, "tlyric"));
     const payload = { lrc };
     if (words.length > 0)

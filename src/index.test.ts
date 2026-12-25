@@ -71,8 +71,39 @@ test("一个源抛错不拖累别的源", async () => {
     if (req.url.includes("163.com")) throw new Error("ECONNRESET");
     return fakeHttp(allRoutes).http(req);
   };
-  const res = await searchLyrics(track, { http });
+  const logged: string[] = [];
+  const res = await searchLyrics(track, { http, log: (...args) => logged.push(args.join(" ")) });
   assert.equal(res?.lyrics.source, "lrclib");
+  // 吞掉的错误留一行：哪个源、什么错（不然对面改了接口也只表现成「没找到」）
+  assert.ok(logged.some((l) => l.includes("netease") && l.includes("ECONNRESET")), logged.join(" | "));
+});
+
+test("QQ 的匿名会话经 store 留住：第二次查词（像换了个进程）不再 GetSession", async () => {
+  const saved = new Map<string, unknown>();
+  const store = { read: async (k: string) => saved.get(k) ?? null, write: async (k: string, v: unknown) => void saved.set(k, v) };
+  const routes: Route = (u, req) => {
+    if (u.pathname.endsWith("client_search_cp")) {
+      return [200, { code: 0, data: { song: { list: [{ id: 5, mid: "m5", title: "测试曲", interval: 40, singer: [{ name: "歌手" }], album: { name: "专辑" } }] } } }];
+    }
+    if (u.pathname === "/cgi-bin/musicu.fcg") {
+      const method = (JSON.parse(req.body ?? "{}") as { request: { method: string } }).request.method;
+      if (method === "GetSession") return [200, { code: 0, request: { code: 0, data: { session: { uid: 1, sid: "s1", userip: "1.1.1.1" } } } }];
+      return [200, { code: 0, request: { code: 0, data: { lyric: "", qrc_t: 0, lrc_t: 0 } } }];
+    }
+    if (u.pathname.endsWith("fcg_query_lyric_new.fcg")) return [200, { code: 0, lyric: lineLrc }];
+    return undefined;
+  };
+  for (const want of [1, 0]) {
+    clearQqSession();
+    const bodies: string[] = [];
+    const f = fakeHttp((u, req) => {
+      bodies.push(req.body ?? "");
+      return routes(u, req);
+    });
+    const res = await searchLyrics(track, { http: f.http, sources: ["qq"], store });
+    assert.equal(res?.lyrics.source, "qq");
+    assert.equal(bodies.filter((b) => b.includes("GetSession")).length, want);
+  }
 });
 
 test("全都过不了门时返回 undefined", async () => {
