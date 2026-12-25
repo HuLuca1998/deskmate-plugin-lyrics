@@ -2,7 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { SourceName, Track } from "./model.ts";
 import {
-  isCreditOnlyLrc, lastLrcTimestampSecs, rankSongCandidates, scoreCandidate, sourceReportsAnotherRecording, usableWordTiming,
+  contentLineCount, isCreditLine, isCreditOnlyLrc, isDialogueLine, isRelaxedCreditLine, lastLrcTimestampSecs, mayBeOtherVersion,
+  rankSongCandidates, scoreCandidate, sourceReportsAnotherRecording, usableWordTiming,
   type LyricsPayload, type ScoreTerm, type SongCandidate,
 } from "./match.ts";
 import { parseYrc } from "./parse/yrc.ts";
@@ -155,4 +156,50 @@ test("rankSongCandidates：身份门 + 自报时长对得上的排前面", () =>
   // 自报时长是第一排序键：差 12% 以上的同名条目排到时长对得上的条目后面，哪怕它标题档更高。
   assert.deepEqual(rankSongCandidates([item("Blue Gangsta", 400), item("Blue Gangsta (Remix)", 256)], t).map((c) => c.durationMs),
     [256_000, 400_000]);
+});
+
+test("对话体的歌不是职员表：「我说：…」「妈妈问：…」算歌词，真的署名照旧", () => {
+  const talk = "[00:01.00]我说：你好\n[00:02.00]你说：再见\n[00:03.00]他说：好的\n[00:04.00]她说：不要";
+  assert.equal(isCreditOnlyLrc(talk), false);
+  assert.equal(contentLineCount(talk), 4);
+  assert.equal(lastLrcTimestampSecs(talk), 4, "末句也算数");
+  for (const line of ["我说：你好", "妈妈问：你去哪儿", "老师讲:要听话", "他答：不知道", "外婆：你吃了吗？", "阿姨：快跑！", "古人曰：学而时习之"]) {
+    assert.equal(isDialogueLine(line), true, line);
+    assert.equal(isCreditLine(line), false, line);
+    assert.equal(isRelaxedCreditLine(line), false, line);
+  }
+  for (const line of ["作词：周杰伦", "演唱：甲", "主唱：乙", "母带工程师：丙", "制作人 : 丁", "指挥: 戊", "和声编写：己/庚", "OP：某某公司",
+    "演唱：Wham!", "作曲：P!nk"]) {
+    assert.equal(isDialogueLine(line), false, line);
+    assert.equal(isRelaxedCreditLine(line), true, line);
+  }
+  // 同一个人名反复出现（对唱 / 对话写成「小明：…」）：不是职务
+  const roles = "[00:01.00]小明：今天天气真好\n[00:02.00]小红：是啊出去走走\n[00:03.00]小明：去哪里好呢\n[00:04.00]小红：随便\n[00:05.00]小明：那就公园\n[00:06.00]小红：走吧";
+  assert.equal(isCreditOnlyLrc(roles), false);
+  // 职员表里碰巧有个职务写了两遍：还是职员表
+  assert.equal(isCreditOnlyLrc("[00:00.00]作曲：甲\n[00:01.00]吉他：乙\n[00:02.00]吉他：丙\n[00:03.00]和声：丁\n[00:04.00]和声：戊\n[00:05.00]混音：己"), true);
+  // 冒号前有空白的写法（宽松版多认的那一档）也不误伤对话
+  assert.equal(isRelaxedCreditLine("妈妈说 ：你好"), false);
+  assert.equal(isRelaxedCreditLine("制作人 ：甲"), true);
+});
+
+test("mayBeOtherVersion：版本词不一致、末句超出曲长、源报的是另一次录音才算；只是尾奏长不算", () => {
+  const terms = (...kinds: string[]): ScoreTerm[] => kinds.map((kind) => ({ kind, points: -1 }));
+  assert.equal(mayBeOtherVersion(terms("duration", "lines", "titleMatch"), true), false);
+  assert.equal(mayBeOtherVersion(terms("versionTags"), true), true);
+  assert.equal(mayBeOtherVersion(terms("durationOvershoot"), true), true);
+  assert.equal(mayBeOtherVersion(terms("sourceDurationOff"), true), true);
+  assert.equal(mayBeOtherVersion(terms("durationOff", "lines"), true), false, "源报的曲长对得上：只是尾奏长");
+  assert.equal(mayBeOtherVersion(terms("durationOff", "lines"), false), true, "源没报曲长、没法旁证");
+  assert.equal(mayBeOtherVersion([], false), false);
+
+  // 接到真的打分上：本地现场版 330 秒，候选是 200 秒的录音室版
+  const lrc = "[00:01.00]a\n[01:00.00]b\n[02:00.00]c\n[03:10.00]d";
+  const live = scoreCandidate(track("Song (Live)", 330), cand({ title: "Song", durationMs: 200_000 }), { lrc });
+  assert.equal(live.score, 1, "扣到底还是能用");
+  assert.equal(mayBeOtherVersion(live.terms, true), true);
+  // 6 分半的歌、词在 4 分 20 秒唱完（尾奏两分钟），源报的曲长一样：不算
+  const outro = scoreCandidate(track("Song", 390), cand({ title: "Song", durationMs: 390_000 }), { lrc: "[00:10.00]a\n[02:00.00]b\n[04:20.00]c" });
+  assert.equal(find(outro.terms, "durationOff"), -500);
+  assert.equal(mayBeOtherVersion(outro.terms, true), false);
 });

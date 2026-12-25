@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { HttpRequest, HttpResponse } from "./http.ts";
-import { buildLyrics, searchLyrics } from "./index.ts";
+import { attachTranslation, buildLyrics, searchLyrics } from "./index.ts";
+import type { LyricLine } from "./model.ts";
 import { clearQqSession } from "./sources/qq.ts";
 
 type Route = (u: URL, req: HttpRequest) => [number, unknown] | undefined;
@@ -202,4 +203,112 @@ test("没问成的几种常见样子都记数：403、回 200 却是认证页、
     assert.equal(res, undefined, name);
     assert.ok(stats.failed > 0, `${name} 应该算没问成`);
   }
+});
+
+// ---- 译文贴行 ----
+
+const origin = (...starts: [number, string][]): LyricLine[] => starts.map(([startMs, text]) => ({ startMs, endMs: startMs + 1000, text }));
+const pairs = (lines: LyricLine[]): [string, string | undefined][] => lines.map((l) => [l.text, l.translation]);
+
+test("译文贴行：原文带 [offset:]、译文不带时照样对得上（两条轨的时间戳是一一对应抄的）", () => {
+  const res = buildLyrics("netease", "1", {
+    lrc: "[offset:1000]\n[00:02.00]a\n[00:05.00]b\n[00:09.00]c",
+    translation: "[00:02.00]甲\n[00:05.00]乙\n[00:09.00]丙",
+  });
+  assert.deepEqual(res?.lines.map((l) => [l.startMs, l.text, l.translation]), [[1000, "a", "甲"], [4000, "b", "乙"], [8000, "c", "丙"]]);
+  // 反过来：只有译文带标签，也按原文的偏移（这里是 0）解析
+  const other = buildLyrics("netease", "1", {
+    lrc: "[00:02.00]a\n[00:05.00]b\n[00:09.00]c",
+    translation: "[offset:1000]\n[00:02.00]甲\n[00:05.00]乙\n[00:09.00]丙",
+  });
+  assert.deepEqual(other?.lines.map((l) => l.translation), ["甲", "乙", "丙"]);
+});
+
+test("译文贴行：一句译文只贴给离它最近的那一行，一行只收最近的一句", () => {
+  // 两句原文只隔 400 毫秒、译文只有后一句的：以前同一句贴两遍
+  const close = origin([1000, "a"], [1400, "b"], [8000, "c"]);
+  attachTranslation(close, "[00:01.40]乙\n[00:08.00]丙");
+  assert.deepEqual(pairs(close), [["a", undefined], ["b", "乙"], ["c", "丙"]]);
+  // 译文比原文多：多出来的、离得更远的那句不要
+  const extra = origin([1000, "a"], [5000, "b"]);
+  attachTranslation(extra, "[00:00.60]远\n[00:01.00]甲\n[00:05.00]乙\n[00:05.30]多");
+  assert.deepEqual(pairs(extra), [["a", "甲"], ["b", "乙"]]);
+  // 两句同时唱（同一个起点）：译文按先后一句配一行
+  const duet = origin([1000, "a1"], [1000, "a2"], [5000, "b"]);
+  attachTranslation(duet, "[00:01.00]甲一\n[00:01.00]甲二\n[00:05.00]乙");
+  assert.deepEqual(pairs(duet), [["a1", "甲一"], ["a2", "甲二"], ["b", "乙"]]);
+  // 逐字那套轴和译文差几十毫秒：照样就近贴上
+  const jitter = origin([1030, "a"], [4980, "b"]);
+  attachTranslation(jitter, "[00:01.00]甲\n[00:05.00]乙");
+  assert.deepEqual(pairs(jitter), [["a", "甲"], ["b", "乙"]]);
+  // 译文比它那一行早一点：最近的是后面那行，不是起点在它之前的上一行
+  const early = origin([1000, "a"], [5020, "b"], [9010, "c"]);
+  attachTranslation(early, "[00:01.00]甲\n[00:05.00]乙\n[00:09.00]丙");
+  assert.deepEqual(pairs(early), [["a", "甲"], ["b", "乙"], ["c", "丙"]]);
+});
+
+test("译文贴行：容差 700 毫秒；署名行不贴译文；版权声明、和原文一样的不要", () => {
+  const edge = origin([1000, "a"], [10_000, "b"]);
+  attachTranslation(edge, "[00:01.70]甲\n[00:10.701]乙");
+  assert.deepEqual(pairs(edge), [["a", "甲"], ["b", undefined]], "差 700 贴、差 701 不贴");
+  // 网易云译文轨开头的「翻译：某人」落在「作词 : x」那一行上
+  const credits = origin([0, "作词 : x"], [500, "作曲 : y"], [8000, "hello"], [12_000, "world"]);
+  attachTranslation(credits, "[00:00.00]翻译：某人\n[00:08.00]你好\n[00:12.00]世界");
+  assert.deepEqual(pairs(credits), [["作词 : x", undefined], ["作曲 : y", undefined], ["hello", "你好"], ["world", "世界"]]);
+  const notice = origin([1000, "a"], [5000, "la la"]);
+  attachTranslation(notice, "[00:01.00]QQ音乐享有本翻译作品的著作权\n[00:05.00]la la");
+  assert.deepEqual(pairs(notice), [["a", undefined], ["la la", undefined]]);
+  const none = origin([1000, "a"]);
+  attachTranslation(none, undefined);
+  attachTranslation(none, "");
+  attachTranslation(none, "没有时间戳的一行");
+  assert.deepEqual(pairs(none), [["a", undefined]]);
+  attachTranslation([], "[00:01.00]甲");
+});
+
+test("译文贴行：几万句对几万句也是毫秒级（以前每行把整条译文轨扫一遍）", () => {
+  const n = 6000;
+  const lines = origin(...Array.from({ length: n }, (_, k): [number, string] => [k * 10, `l${k}`]));
+  const tr = Array.from({ length: n }, (_, k) => `[${String(Math.floor(k / 6000)).padStart(2, "0")}:${((k * 10) / 1000 % 60).toFixed(2).padStart(5, "0")}]t${k}`).join("\n");
+  const t = performance.now();
+  attachTranslation(lines, tr);
+  assert.ok(performance.now() - t < 400);
+  assert.equal(lines[1234]!.translation, "t1234");
+});
+
+// ---- 可能不是这个版本 ----
+
+const versionRoutes = (songs: unknown[], lyricOf: (id: string) => string): Route => (u) => {
+  if (u.pathname === "/api/search/get") return [200, { code: 200, result: { songs } }];
+  if (u.pathname === "/api/song/lyric/v1") return [200, { code: 200, lrc: { lyric: lyricOf(u.searchParams.get("id") ?? "") } }];
+  return undefined;
+};
+
+test("时长、版本对不上的候选照样交出去，但标上 doubt（界面据此提一句「可能不是这个版本」）", async () => {
+  // 本地是 330 秒的现场版，曲库里只有 200 秒的录音室版
+  const studio = "[00:01.00]第一句\n[01:00.00]第二句\n[02:00.00]第三句\n[03:10.00]第四句";
+  const routes = versionRoutes([{ id: 1, name: "测试曲", artists: [{ name: "歌手" }], album: { name: "专辑" }, duration: 200_000 }], () => studio);
+  const live = await searchLyrics({ title: "测试曲 (Live)", artist: "歌手", durationMs: 330_000 }, { http: fakeHttp(routes).http, sources: ["netease"] });
+  assert.equal(live?.lyrics.lines.length, 4, "仍然能用");
+  assert.equal(live?.lyrics.synced, true);
+  assert.equal(live?.doubt, true);
+  assert.deepEqual(live?.matched, { title: "测试曲", artists: ["歌手"], album: "专辑", durationMs: 200_000 });
+  // 同一份歌词配上对得上的那一版：不标
+  const same = await searchLyrics({ title: "测试曲", artist: "歌手", durationMs: 200_000 }, { http: fakeHttp(routes).http, sources: ["netease"] });
+  assert.equal(same?.doubt, false);
+});
+
+test("排第一的候选像另一个版本时把第二条也取回来比，不再只要分数大于 0 就停", async () => {
+  // 两条候选歌名、歌手、自报时长都一样，排不出先后；第一条的歌词铺到 90 秒（超出 40 秒的曲长），第二条才是对的
+  const songs = [1, 2].map((id) => ({ id, name: "测试曲", artists: [{ name: "歌手" }], album: { name: "专辑" }, duration: 40_000 }));
+  const wrong = "[00:01.00]别的版本一\n[00:30.00]别的版本二\n[01:00.00]别的版本三\n[01:30.00]别的版本四";
+  const f = fakeHttp(versionRoutes(songs, (id) => (id === "1" ? wrong : lineLrc)));
+  const res = await searchLyrics(track, { http: f.http, sources: ["netease"] });
+  assert.equal(res?.lyrics.songId, "2");
+  assert.equal(res?.doubt, false);
+  assert.equal(f.seen.filter((s) => s.endsWith("/api/song/lyric/v1")).length, 2);
+  // 第一条就对得上时不多取
+  const g = fakeHttp(versionRoutes(songs, () => lineLrc));
+  assert.equal((await searchLyrics(track, { http: g.http, sources: ["netease"] }))?.lyrics.songId, "1");
+  assert.equal(g.seen.filter((s) => s.endsWith("/api/song/lyric/v1")).length, 1);
 });

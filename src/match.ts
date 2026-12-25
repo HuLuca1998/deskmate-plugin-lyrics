@@ -55,15 +55,32 @@ const bilingualCreditLabelRe = /^\p{Script=Han}{1,8}(?:[\s　]*[&/、][\s　]*\p
 // 不豁免的话一首每句都带标签的对唱歌整份会被当成职员表。
 const speakerLabelRe = /^(男声|女声|男合|女合|男女|男|女|合唱|齐唱|伴唱|合|众|齐|旁白|对白|口白|白|念|说|Male|Female|Both|All|Duet|Chorus|Together|M|F|[vV][1-8])[\s\u3000]*[:：]/;
 
+// 「我说：…」「妈妈问：…」是歌词里的对话，不是署名：冒号前以说话的动词收尾，或冒号后面是一句带问号 / 叹号的话。
+// 职务名没有以这几个字收尾的（「演唱」「主唱」的「唱」不在内）。Lyrimuse 没有这一条：对话体、书信体的歌整份都是
+// 「短中文 + 冒号」，会被当成职员表判废。
+const dialogueLabelRe = /^\p{Script=Han}{0,7}[说說问問答喊叫讲講道曰][\s　]*[:：]/u;
+const spokenBodyRe = /^[^:：]{1,10}[:：].*[?？!！]/u;
+
+export function isDialogueLine(text: string): boolean {
+  if (dialogueLabelRe.test(text)) return true;
+  // 明写着职务的不看标点：「演唱：Wham!」「作曲：P!nk」是署名
+  return spokenBodyRe.test(text) && !creditLineRe.test(text);
+}
+
+// 冒号前是唱的人（对唱标签）或说话的人（对话），不是职务：这一行是歌词。界面认署名行时拿它豁免。
+export function isSungLabelLine(text: string): boolean {
+  return speakerLabelRe.test(text) || isDialogueLine(text);
+}
+
 // isCreditLine（match.go）：严格版，只给「整份只有署名」的判废用——误判代价是整份被扔，宁漏勿多。
 export function isCreditLine(text: string): boolean {
-  if (speakerLabelRe.test(text)) return false;
+  if (speakerLabelRe.test(text) || isDialogueLine(text)) return false;
   return creditLineRe.test(text) || genericHanCreditLineRe.test(text);
 }
 
 // isRelaxedCreditLine（match.go）：宽松版，多认「标签 空白 冒号」「OP：」「中文职务 English Role：」，给取末句、数正文行用。
 export function isRelaxedCreditLine(text: string): boolean {
-  if (speakerLabelRe.test(text)) return false;
+  if (speakerLabelRe.test(text) || isDialogueLine(text)) return false;
   return isCreditLine(text) || spacedHanCreditLineRe.test(text) || copyrightLabelRe.test(text) || bilingualCreditLabelRe.test(text);
 }
 
@@ -103,12 +120,28 @@ function isInstrumentalPlaceholder(lrc: string): boolean {
   return has;
 }
 
+// 同一个「标签：」在一份里出现这么多次就不是职务：职员表里每个职务只写一次，反复出现的是对唱 / 对话的人名（「小明：…」「小红：…」）
+const repeatedLabelFloor = 3;
+
+function hanLabel(body: string): string | undefined {
+  return /^(\p{Script=Han}{1,8})[:：]/u.exec(body)?.[1];
+}
+
 // isCreditOnlyLRC（match.go）：通过了 isTimedLrc、但去掉署名行和元信息行后正文不到 3 行——不是歌词，是职员表。
 export function isCreditOnlyLrc(lrc: string): boolean {
   if (isInstrumentalPlaceholder(lrc)) return true;
+  const bodies = lineBodies(lrc);
+  const seen = new Map<string, number>();
+  for (const body of bodies) {
+    const label = hanLabel(body);
+    if (label) seen.set(label, (seen.get(label) ?? 0) + 1);
+  }
   let content = 0;
-  for (const body of lineBodies(lrc)) {
-    if (body === "" || metaTagRe.test(body) || isCreditLine(body)) continue;
+  for (const body of bodies) {
+    if (body === "" || metaTagRe.test(body)) continue;
+    const label = hanLabel(body);
+    const repeated = label !== undefined && (seen.get(label) ?? 0) >= repeatedLabelFloor;
+    if (!repeated && isCreditLine(body)) continue;
     content++;
   }
   return content < 3;
@@ -270,6 +303,15 @@ export function scoreCandidate(track: Track, cand: SongCandidate, payload: Lyric
   if (payload.translation && isTimedLrc(payload.translation)) add("translation", points.translation);
   // 扣完夹到 1：重扣表达的是「差」，不是「不能用」。
   return { score: Math.max(score, 1), terms };
+}
+
+// 这份歌词可能配的是另一个版本（现场版、重录版、加速版只搜得到原版时）：照样能用，但界面上要提一句。
+// 判据是打分里那几档「对不上」：版本限定词不一致、末句超出曲长（物理矛盾）、源自报的曲长说是另一次录音。
+// 只是末句离曲尾远（durationOff）不算——尾奏长的歌很常见，源报的曲长对得上就是旁证；源没报曲长、没法旁证时才算。
+export function mayBeOtherVersion(terms: readonly ScoreTerm[], sourceDurationKnown: boolean): boolean {
+  const has = (kind: string): boolean => terms.some((t) => t.kind === kind);
+  if (has("versionTags") || has("durationOvershoot") || has("sourceDurationOff")) return true;
+  return has("durationOff") && !sourceDurationKnown;
 }
 
 // ---- 检索层挑曲目 ----
