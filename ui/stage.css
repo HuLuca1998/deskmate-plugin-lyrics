@@ -1,20 +1,15 @@
-/* 桌面歌词专属大窗口 UI 套件（独立于菜单页，参照 Lyrimuse 桌面大窗口）：
-   液态玻璃圆角外壳、左紧凑封面播控、右景深滚动逐字歌词 + 细进度轨、底右悬浮玻璃胶囊套件 */
+/* 桌面歌词大窗口（独立于菜单页）：圆角外壳、左边紧凑的封面和播放控制、右边景深滚动的逐字歌词 + 细滚轨、
+   右下浮着的胶囊（回到当前句、这首的偏移、重新找、译文开关）。颜色和对比度的做法同菜单页（见 menu.css 开头）；纯平，不叠高光 */
 html, body { background: transparent; }
 
 .stage {
-  --c1: rgb(52 66 138);
-  --c2: rgb(36 44 74);
-  --on: #fff;
-  --off: rgb(255 255 255 / 0.44);
   position: fixed;
   inset: 0;
   border-radius: var(--tile-radius, 24px);
-  overflow: hidden;
+  /* clip 而不是 hidden：里面有比窗口大的糊封面，hidden 的盒子会被「把焦点滚进视野」整个挪走 */
+  overflow: clip;
   background: linear-gradient(145deg, var(--c1), var(--c2));
-  box-shadow:
-    inset 0 0 0 1px rgb(255 255 255 / 0.18),
-    inset 0 1px 0 rgb(255 255 255 / 0.28);
+  box-shadow: var(--edge);
 }
 
 .bg-art {
@@ -28,16 +23,11 @@ html, body { background: transparent; }
   transition: opacity var(--m-move) var(--m-ease);
   pointer-events: none;
 }
-.has-art .bg-art { opacity: 0.88; }
+.has-art .bg-art { opacity: var(--art-opacity, 0.45); }
 .bg-art.swap, .art-img.swap { opacity: 0; }
-.bg-scrim {
-  position: absolute;
-  inset: 0;
-  background:
-    radial-gradient(120% 90% at 15% 8%, rgb(255 255 255 / 0.12), transparent 55%),
-    rgb(10 12 18 / 0.44);
-  pointer-events: none;
-}
+/* 盖在糊封面上的遮罩；没封面时底是主题的卡片底色，用不着 */
+.bg-scrim { position: absolute; inset: 0; pointer-events: none; }
+.has-art .bg-scrim { background: var(--veil); }
 
 .layout {
   position: relative;
@@ -61,9 +51,9 @@ html, body { background: transparent; }
   aspect-ratio: 1;
   border-radius: 16px;
   overflow: hidden;
-  background: rgb(255 255 255 / 0.1);
-  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.16), 0 16px 36px rgb(0 0 0 / 0.36);
-  color: rgb(255 255 255 / 0.4);
+  background: var(--wash);
+  box-shadow: 0 16px 36px var(--shade);
+  color: var(--ink-faint);
 }
 .art > svg { width: 28%; height: 28%; }
 .art-img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; transition: opacity var(--m-swap) var(--m-ease); }
@@ -71,38 +61,39 @@ html, body { background: transparent; }
 
 .meta { display: flex; flex-direction: column; gap: 2px; min-width: 0; margin-top: 2px; }
 .title { font-size: 14.5px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.sub { font-size: 11.5px; color: rgb(255 255 255 / 0.68); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sub { font-size: 11.5px; color: var(--ink-soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 .bar {
   position: relative;
   height: 5px;
   border-radius: 999px;
-  background: rgb(255 255 255 / 0.22);
+  background: var(--hairline);
   overflow: hidden;
   cursor: pointer;
   margin-top: 4px;
 }
-.fill { height: 100%; background: rgb(255 255 255 / 0.9); border-radius: inherit; transform-origin: left; transform: scaleX(0); }
-.times { display: flex; justify-content: space-between; font-size: 11px; color: rgb(255 255 255 / 0.68); font-variant-numeric: tabular-nums; margin-top: -3px; }
+.fill { height: 100%; background: var(--ink-soft); border-radius: inherit; transform-origin: left; transform: scaleX(0); }
+.times { display: flex; justify-content: space-between; font-size: 11px; color: var(--ink-soft); font-variant-numeric: tabular-nums; margin-top: -3px; }
 
 .controls { display: flex; justify-content: center; align-items: center; gap: 18px; margin-top: 2px; }
 .controls .btn svg { width: 18px; height: 18px; }
-.controls .btn.big { width: 40px; height: 40px; background: rgb(255 255 255 / 0.14); box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.18); }
-.controls .btn.big:hover { background: rgb(255 255 255 / 0.22); }
+.controls .btn.big { width: 40px; height: 40px; background: var(--wash); }
 .controls .btn.big svg { width: 22px; height: 22px; }
 
 /* 右栏：可交互景深滚动歌词舞台 + 极细右侧滚动指示轨；min-height:0 防止把网格行撑爆 */
-.lyrics-wrap { position: relative; height: 100%; min-width: 0; min-height: 0; overflow: hidden; }
+.lyrics-wrap { position: relative; height: 100%; min-width: 0; min-height: 0; overflow: clip; }
+/* 上下两头渐隐：遮罩只看不透明度，用字色免得写死色值 */
 .lyrics {
   position: relative;
   height: 100%;
-  overflow: hidden;
+  overflow: clip;
   padding-right: 16px;
-  mask-image: linear-gradient(transparent, #000 14%, #000 86%, transparent);
+  mask-image: linear-gradient(transparent, var(--ink) 14%, var(--ink) 86%, transparent);
 }
 /* 用 50vh 而不是百分比（百分比按宽度算），保证第一句和最后一句都能停在垂直正中 50% */
 .scroll { position: relative; display: flex; flex-direction: column; gap: 15px; padding: 50vh 0; transition: transform var(--m-move) var(--m-ease); will-change: transform; }
 
+/* 过渡只动 opacity、transform；最远的那些糊一点（景深），糊不做过渡，理由同 menu.css */
 .line {
   font-size: clamp(19px, 2.7vw, 25px);
   font-weight: 800;
@@ -116,33 +107,34 @@ html, body { background: transparent; }
   border-radius: 10px;
   padding: 2px 6px;
   margin-left: -6px;
-  transition: opacity var(--m-swap) var(--m-ease), filter var(--m-swap) var(--m-ease), transform var(--m-move) var(--m-ease), background var(--m-swap) var(--m-ease);
+  overflow-wrap: anywhere;
+  transition: opacity var(--m-swap) var(--m-ease), transform var(--m-move) var(--m-ease), background-color var(--m-swap) var(--m-ease);
 }
-.line:hover { background: rgb(255 255 255 / 0.08); opacity: 0.95 !important; filter: none !important; }
-.line .main { --off: rgb(255 255 255 / 0.48); }
-.line:not(.now) .w { --p: 0; color: #fff; background: none; }
+.line:not(.now) .w { --p: 0; color: var(--ink); background: none; }
 .line.now { opacity: 1; filter: none; transform: none; }
 .line.near { opacity: 0.38; filter: none; }
 .line.soon { opacity: 0.58; filter: none; }
-.line.far { opacity: 0.24; filter: blur(1px); }
+.line.far { opacity: 0.24; filter: none; }
 .line.credit { font-size: 13px; font-weight: 500; opacity: 0.45; transform: none; filter: none; cursor: default; }
-.line.credit:hover { background: none; }
-.line .tr { font-size: 0.62em; font-weight: 600; margin-top: 3px; opacity: 0.78; }
+/* 悬停的那句亮起来（写在几档明暗之后，同样的权重靠先后压过它们） */
+.line:not(.credit):hover { background: var(--wash); opacity: 0.95; filter: none; }
+.line .tr { font-size: 0.62em; font-weight: 600; margin-top: 3px; color: var(--ink-soft); }
 body[data-hide-tr="1"] .line .tr { display: none; }
 
 /* 滚轮浏览态：全部行瞬间清晰可读，方便点选跳转或一键回到当前句 */
 .lyrics[data-browsing="1"] .line:not(.credit) { opacity: 0.66; filter: none; transform: scale(0.96); }
 .lyrics[data-browsing="1"] .line.now { opacity: 1; transform: none; }
+.lyrics[data-browsing="1"] .line:not(.credit):hover { opacity: 0.95; }
 
 /* 纯文本兜底 */
 .lyrics.plain { overflow-y: auto; mask-image: none; scrollbar-width: thin; }
 .lyrics.plain .scroll { padding: 20px 0 56px; transform: none; transition: none; }
-.lyrics.plain .line { opacity: 0.9; transform: none; filter: none; font-size: 18px; font-weight: 600; cursor: default; }
+.lyrics.plain .line { opacity: 0.9; transform: none; filter: none; font-size: 18px; font-weight: 600; cursor: default; background: none; }
 
-.hint { position: absolute; inset: 0; display: grid; place-items: center; font-size: 14px; color: rgb(255 255 255 / 0.72); text-align: center; }
+.hint { position: absolute; inset: 0; display: grid; place-items: center; padding: 0 16px; font-size: 14px; color: var(--ink-soft); text-align: center; }
 .hint:empty { display: none; }
 
-/* 右侧极细滚轨指示器（对照 Lyrimuse 图二） */
+/* 右侧极细滚轨指示器 */
 .rail {
   position: absolute;
   top: 14%;
@@ -150,7 +142,7 @@ body[data-hide-tr="1"] .line .tr { display: none; }
   bottom: 18%;
   width: 3px;
   border-radius: 999px;
-  background: rgb(255 255 255 / 0.14);
+  background: var(--hairline);
   pointer-events: none;
   opacity: 0.55;
   transition: opacity var(--m-swap) var(--m-ease);
@@ -160,11 +152,11 @@ body[data-hide-tr="1"] .line .tr { display: none; }
   width: 100%;
   height: 36px;
   border-radius: 999px;
-  background: rgb(255 255 255 / 0.72);
+  background: var(--ink-soft);
   will-change: transform;
 }
 
-/* 桌面专属悬浮玻璃胶囊套件（底右：回到当前句、偏移、刷新、译文开关） */
+/* 右下浮着的胶囊（回到当前句、偏移、重新找、译文开关）：悬停、键盘走到、正在翻看歌词时露出来 */
 .dock {
   position: absolute;
   right: 14px;
@@ -183,24 +175,21 @@ body[data-hide-tr="1"] .line .tr { display: none; }
   transform: none;
   pointer-events: auto;
 }
+/* 实心的主题卡片底 + 细边，上面的图标是主题的字色（这一对的对比度由宿主保证） */
 .pill {
   display: flex;
   align-items: center;
   gap: 2px;
   padding: 3px 6px;
   border-radius: 999px;
-  background: rgb(20 22 30 / 0.42);
-  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.22), 0 6px 18px rgb(0 0 0 / 0.28);
+  background: var(--plate);
+  box-shadow: var(--edge), 0 6px 18px var(--shade);
 }
 .pill .btn { width: 28px; height: 28px; }
 .pill .btn svg { width: 14px; height: 14px; }
-.offset { font-size: 11px; min-width: 36px; text-align: center; font-variant-numeric: tabular-nums; color: rgb(255 255 255 / 0.88); }
+.offset { font-size: 11px; min-width: 36px; text-align: center; font-variant-numeric: tabular-nums; }
 
 /* 滚离实时歌词时，「回到当前句」按钮高亮提示，一点即归位 */
-.btn.locate-active {
-  background: rgb(255 255 255 / 0.92);
-  color: #111;
-  box-shadow: 0 2px 10px rgb(255 255 255 / 0.35);
-}
-.btn.locate-active:hover { background: #fff; }
-.btn.tr-off { opacity: 0.45; }
+.btn.locate-active { background: var(--hot); color: var(--hot-ink); opacity: 1; }
+/* 译文关着：按钮淡下去（状态另写在 aria-pressed 上） */
+.btn[aria-pressed="false"] { opacity: 0.45; }

@@ -8,6 +8,13 @@ export function el(tag, cls, text) {
         e.textContent = text;
     return e;
 }
+// 换图：没有图时把 src 属性拿掉（赋空串的话有的内核会去请求页面自己）
+export function setImage(img, src) {
+    if (src)
+        img.src = src;
+    else
+        img.removeAttribute("src");
+}
 // 一句歌词：有逐字时间的每个字一个 span，填色靠 --p（0～1）；没有的整句一个 span。
 // 字是外人的歌词，一律当纯文本放进去（textContent），不拼 HTML。
 export function lineEl(line, cls) {

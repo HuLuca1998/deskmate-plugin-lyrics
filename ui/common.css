@@ -1,16 +1,40 @@
-/* 两张页面共用：字体、按钮、逐字填色。颜色用 --on（唱到的字）和 --off（没唱到的字），各页面自己定。
+/* 三张页面共用：颜色、字体、按钮、逐字填色。
    时长和曲线用 Deskmate 的动效档（主题消息带过来；没带到时用后面的默认值，和 Deskmate client/src/index.css 一致） */
 :root {
   --m-fast: var(--dur-1, 120ms);
   --m-swap: var(--dur-2, 200ms);
   --m-move: var(--dur-4, 340ms);
   --m-ease: var(--ease-out-soft, cubic-bezier(0.2, 0.8, 0.2, 1));
+
+  /* 颜色全部从 Deskmate 发来的主题变量取（ctx.theme → sdk 写到 <html> 上），深浅主题、换主题都跟着走。
+     页面里只用下面这几个名字，不直接写色值；var() 后面的值是单独打开页面、没有宿主时的退路，只集中在这一处。 */
+  --ink: var(--foreground, #fafafa); /* 字 */
+  /* 次要的字（歌手、时间、提示、第二行歌词）：字色 88%。它压在封面调出来的底色上也要过 4.5:1，
+     这个比例和 src/ui/palette.ts 的 SOFT_INK_ALPHA 是同一个数，改要一起改 */
+  --ink-soft: color-mix(in oklab, var(--ink) 88%, transparent);
+  --ink-faint: color-mix(in oklab, var(--ink) 45%, transparent); /* 没唱到的字、占位图标：装饰，不承载要读的内容 */
+  --hairline: color-mix(in oklab, var(--ink) 18%, transparent); /* 进度条的槽、细轨 */
+  --wash: var(--accent, color-mix(in oklab, var(--ink) 13%, transparent)); /* 按钮悬停的底 */
+  --paper: var(--background, #0a0a0a); /* 页面底 */
+  --plate: var(--card, #171717); /* 没有封面时的底、浮着的胶囊 */
+  --edge: var(--shadow-tile, inset 0 0 0 1px color-mix(in oklab, var(--ink) 10%, transparent)); /* 卡片的细边 */
+  --veil: var(--lyrics-scrim, rgb(9 9 9 / 0.46)); /* 盖在糊开的封面上的那层，保证字看得清 */
+  --shade: var(--lift-shadow, rgb(0 0 0 / 0.38)); /* 落影的颜色 */
+  --hot: var(--primary, #e5e5e5); /* 选中、要人注意的那一个按钮 */
+  --hot-ink: var(--primary-foreground, #0a0a0a);
+
+  /* 背景渐变的两端：有封面时页面脚本写成封面调出来的颜色（palette.ts），没有就是主题的卡片底色 */
+  --c1: var(--plate);
+  --c2: var(--plate);
+  /* 唱到的字、没唱到的字 */
+  --on: var(--ink);
+  --off: var(--ink-faint);
 }
 * { box-sizing: border-box; margin: 0; }
 html, body { height: 100%; }
 body {
   font: 13px/1.4 -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif;
-  color: #fff;
+  color: var(--ink);
   -webkit-font-smoothing: antialiased;
   user-select: none;
   overflow: hidden;
@@ -28,11 +52,14 @@ body {
   opacity: 0.85;
   transition: opacity var(--m-fast), background-color var(--m-fast);
 }
-.btn:hover { opacity: 1; background: rgb(255 255 255 / 0.14); }
-.btn:focus-visible { outline: 2px solid rgb(255 255 255 / 0.7); outline-offset: 1px; }
+.btn:hover { opacity: 1; background: var(--wash); }
 .btn svg { width: 16px; height: 16px; }
 .btn.big { width: 36px; height: 36px; }
 .btn.big svg { width: 22px; height: 22px; }
+.btn[aria-busy="true"] { cursor: progress; opacity: 0.5; }
+/* 键盘焦点：一圈字色的线。底色是封面调出来的，宿主那种中灰的焦点环在上面看不清 */
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+:focus:not(:focus-visible) { outline: none; }
 /* 逐字填色：一个字的渐变停在 --p，只改变量，不动布局 */
 .w {
   --p: 0;
@@ -41,10 +68,10 @@ body {
   background-clip: text;
   color: transparent;
 }
-/* 歌词照常显示着时旁边那句小字（正在重新找、没找到别的、播放器没响应）：空着不占位置 */
-.note { font-size: 11.5px; opacity: 0.88; }
+/* 歌词照常显示着时旁边那句小字（正在重新找、没找到别的、播放器没响应、可能不是这个版本）：空着不占位置 */
+.note { font-size: 11.5px; color: var(--ink-soft); }
 .note:empty { display: none; }
-/* 页面起不来时的那一句（dom.ts showFatal） */
+/* 页面起不来时的那一句（dom.ts showFatal）：这时候多半没连上宿主、主题变量没到，自己带底色，别成了透明底上的字 */
 .fatal {
   position: fixed;
   inset: 0;
@@ -53,9 +80,8 @@ body {
   padding: 24px;
   text-align: center;
   font-size: 14px;
-  /* 这时候多半没连上宿主、主题变量没到：自己带底色，别成了白底白字 */
-  background: var(--background, #0a0a0a);
-  color: var(--foreground, #fafafa);
+  background: var(--paper);
+  color: var(--ink);
 }
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; }

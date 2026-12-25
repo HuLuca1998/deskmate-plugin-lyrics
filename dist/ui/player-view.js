@@ -1,7 +1,7 @@
 import { clock, creditCount, lineIndexAt, wordsPending } from "../plugin/timeline.js";
-import { icon, LinePainter, lineEl, texts } from "./dom.js";
+import { icon, LinePainter, lineEl, setImage, texts } from "./dom.js";
 import { frameLoop, nextWake } from "./loop.js";
-import { css, FALLBACK, paletteOf } from "./palette.js";
+import { applyPalette, inkOf, paletteOf } from "./palette.js";
 // 菜单页（menu.ts）与桌面大窗口（stage.ts）共用的滚动歌词播放器逻辑：
 // 进度条 WAAPI 推演、封面淡出淡入切换、景深滚动、滚轮浏览 3.5s 归位、逐字填色帧循环。
 const BROWSE_MS = 3_500;
@@ -120,12 +120,21 @@ export function mountPlayerView(opts) {
             e.classList.toggle("far", d >= 2 && d < 4);
         }
     }
+    // 每换一次封面记一个号：解码、淡出、取色都要等，等回来发现号变了（又换了一张）就让后来的那次接着做
+    let artTurn = 0;
+    // 按现在的主题把封面的颜色调好、写到底上（换封面、换主题都走这里）
+    async function tint(src, turn) {
+        const colors = await paletteOf(src, inkOf(s.ctx.theme()));
+        if (turn === artTurn)
+            applyPalette(surface, colors);
+    }
     async function swapArt(src) {
+        const turn = ++artTurn;
         if (src) {
             const img = new Image();
             img.src = src;
             await img.decode().catch(() => { });
-            if (s.np?.artwork !== src)
+            if (turn !== artTurn)
                 return;
         }
         art.classList.add("swap");
@@ -139,14 +148,14 @@ export function mountPlayerView(opts) {
             const timer = setTimeout(done, 260);
             art.addEventListener("transitionend", done);
         });
-        art.src = src ?? "";
-        bgArt.src = src ?? "";
+        if (turn !== artTurn)
+            return;
+        setImage(art, src);
+        setImage(bgArt, src);
         surface.classList.toggle("has-art", Boolean(src));
         art.classList.remove("swap");
         bgArt.classList.remove("swap");
-        const [a, b] = src ? await paletteOf(src) : FALLBACK;
-        surface.style.setProperty("--c1", css(a));
-        surface.style.setProperty("--c2", css(b));
+        await tint(src, turn);
     }
     lyricsBox.addEventListener("wheel", (e) => {
         if (!synced)
@@ -246,7 +255,11 @@ export function mountPlayerView(opts) {
         kick();
     }
     s.onChange(render);
-    s.ctx.onTheme(render);
+    s.ctx.onTheme(() => {
+        render();
+        // 字的颜色跟着主题变了：封面调出来的底色照新的字色重调
+        void tint(lastArt, artTurn);
+    });
     window.addEventListener("resize", () => {
         jump = true;
         center(current);

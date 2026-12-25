@@ -1,18 +1,16 @@
-/* 菜单页：深色底上糊开的封面，左边播放信息，右边歌词。白字对底色的对比度靠 .bg 上那层压暗保证 */
-body {
-  --c1: rgb(58 75 216);
-  --c2: rgb(106 63 184);
-  --on: #fff;
-  --off: rgb(255 255 255 / 0.38);
-  background: #15161a;
-}
-.bg { position: fixed; inset: 0; overflow: hidden; background: linear-gradient(140deg, var(--c1), var(--c2)); }
+/* 菜单页：封面调出来的渐变上叠一层糊开的封面，左边播放信息，右边歌词。
+   字的对比度有两道保证：渐变两端由 palette.ts 调到够（深色主题压暗、浅色主题提亮）；
+   糊开的封面原图只占 --art-opacity，上面再盖主题的遮罩 --veil（最坏的封面也够，算法在 palette.test.ts） */
+/* 没有封面时这张页面的底就是面板的底色（它是开在客户端面板里的，不是浮着的卡片） */
+body { --c1: var(--paper); --c2: var(--paper); background: var(--paper); }
+.bg { position: fixed; inset: 0; overflow: clip; background: linear-gradient(140deg, var(--c1), var(--c2)); }
 .bg-art { position: absolute; inset: -20%; width: 140%; height: 140%; object-fit: cover; filter: blur(70px) saturate(1.3); opacity: 0; transition: opacity var(--m-move) var(--m-ease); }
-.has-art .bg-art { opacity: 0.85; }
-/* 换封面：淡出、换、淡入（menu.ts 的 swapArt） */
+.has-art .bg-art { opacity: var(--art-opacity, 0.45); }
+/* 换封面：淡出、换、淡入（player-view.ts 的 swapArt） */
 .art-img { transition: opacity var(--m-swap) var(--m-ease); }
 .art-img.swap, .has-art .bg-art.swap { opacity: 0; }
-.bg::after { content: ""; position: absolute; inset: 0; background: rgb(10 10 14 / 0.42); }
+/* 没封面时底就是主题的卡片底色，不用再盖遮罩 */
+.has-art .bg::after { content: ""; position: absolute; inset: 0; background: var(--veil); }
 
 .layout {
   position: relative;
@@ -25,76 +23,79 @@ body {
   padding: 32px clamp(24px, 6vw, 72px);
 }
 .side { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
-.art { position: relative; display: grid; place-items: center; width: 100%; aspect-ratio: 1; border-radius: 10px; overflow: hidden; background: rgb(255 255 255 / 0.08); box-shadow: 0 18px 40px rgb(0 0 0 / 0.35); color: rgb(255 255 255 / 0.4); }
+.art { position: relative; display: grid; place-items: center; width: 100%; aspect-ratio: 1; border-radius: 10px; overflow: hidden; background: var(--wash); box-shadow: 0 18px 40px var(--shade); color: var(--ink-faint); }
 .art > svg { width: 28%; height: 28%; }
 .art-img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .art-img:not([src]), .art-img[src=""] { visibility: hidden; }
 .meta { display: flex; flex-direction: column; min-width: 0; margin-top: 6px; }
 .title { font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.sub { color: rgb(255 255 255 / 0.68); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.bar { height: 4px; border-radius: 2px; background: rgb(255 255 255 / 0.22); overflow: hidden; cursor: pointer; margin-top: 6px; }
-.fill { height: 100%; background: rgb(255 255 255 / 0.85); transform-origin: left; transform: scaleX(0); }
-.times { display: flex; justify-content: space-between; font-size: 12px; color: rgb(255 255 255 / 0.72); font-variant-numeric: tabular-nums; }
+.sub { color: var(--ink-soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.meta .note { margin-top: 2px; }
+.bar { height: 4px; border-radius: 2px; background: var(--hairline); overflow: hidden; cursor: pointer; margin-top: 6px; }
+.fill { height: 100%; background: var(--ink-soft); transform-origin: left; transform: scaleX(0); }
+.times { display: flex; justify-content: space-between; font-size: 12px; color: var(--ink-soft); font-variant-numeric: tabular-nums; }
 .controls { display: flex; justify-content: center; align-items: center; gap: 22px; margin-top: 2px; }
 .controls .btn svg { width: 20px; height: 20px; }
 .controls .btn.big { width: 44px; height: 44px; }
 .controls .btn.big svg { width: 28px; height: 28px; }
 
-.lyrics { position: relative; height: 100%; min-height: 0; overflow: hidden; mask-image: linear-gradient(transparent, #000 14%, #000 86%, transparent); }
+/* 上下两头渐隐。遮罩只看不透明度，随便哪个不透明的颜色都行，用字色免得写死色值。
+   clip 而不是 hidden：hidden 的盒子还能被「把焦点滚进视野」挪动，歌词是靠 transform 自己滚的 */
+.lyrics { position: relative; height: 100%; min-height: 0; overflow: clip; mask-image: linear-gradient(transparent, var(--ink) 14%, var(--ink) 86%, transparent); }
 .scroll { position: relative; display: flex; flex-direction: column; gap: 18px; padding: 50vh 0; transition: transform var(--m-move) var(--m-ease); will-change: transform; }
-/* 当前句原大、全亮；别的句缩小、变暗，离得远的再糊一点。缩放和亮度只动 transform、opacity；
-   糊只在换句时按距离换一次 class，不做过渡（filter 过渡每帧都要重画整句） */
+/* 当前句原大、全亮；别的句缩小、变暗。过渡只动 opacity 和 transform。
+   离得最远的那些另外糊一点（景深）：糊不做过渡——filter 过渡每帧都要重画整句；
+   它只在一句从「很远」（不透明度 0.14）进到「远」（0.22）时换一次，那么暗的时候看不出跳 */
 .line {
   font-size: clamp(20px, 2.6vw, 32px);
   font-weight: 800;
   line-height: 1.28;
   letter-spacing: 0.01em;
-  /* 默认就是最远的样子：只有当前句附近几句会被 menu.ts 的 mark 提亮，范围外的自然最暗最糊 */
+  /* 默认就是最远的样子：只有当前句附近几句会被 player-view.ts 的 mark 提亮，范围外的自然最暗最糊 */
   opacity: 0.14;
   filter: blur(2.4px);
   transform: scale(0.86);
   transform-origin: left center;
-  /* 糊跟着亮度一起过渡：原来瞬间切换，换句时会「跳」一下（Fable 5.2 审查第 13 条）。
-     同时在变的只有前后几句（menu.ts 的 mark），代价可控 */
-  transition: opacity var(--m-swap) var(--m-ease), filter var(--m-swap) var(--m-ease), transform var(--m-move) var(--m-ease);
+  overflow-wrap: anywhere;
+  transition: opacity var(--m-swap) var(--m-ease), transform var(--m-move) var(--m-ease);
 }
-.line .main { --off: rgb(255 255 255 / 0.5); }
-.line:not(.now) .w { --p: 0; color: #fff; background: none; }
+.line:not(.now) .w { --p: 0; color: var(--ink); background: none; }
 .line.now { opacity: 1; filter: none; transform: none; }
 .line.near { opacity: 0.34; filter: none; }
 /* 紧挨着的下一句亮一些，方便预读 */
 .line.soon { opacity: 0.55; filter: none; }
-/* 开头的署名行（词：某某）：小一号、灰，不参与糊 */
+/* 开头的抬头和署名行（歌名 - 歌手、词：某某）：小一号、淡，不参与糊 */
 .line.credit { font-size: 14px; font-weight: 500; opacity: 0.45; transform: none; filter: none; }
-.line.far { opacity: 0.22; filter: blur(1.2px); }
+.line.far { opacity: 0.22; filter: none; }
 .line:not(.credit) { cursor: pointer; border-radius: 10px; }
 .line:not(.credit):hover { opacity: 0.92; filter: none; }
 .lyrics[data-browsing="1"] .line:not(.credit) { opacity: 0.68; filter: none; transform: scale(0.95); }
 .lyrics[data-browsing="1"] .line.now { opacity: 1; transform: none; }
-.btn.locate-active { background: rgb(255 255 255 / 0.9); color: #111; }
-:root[data-scheme="light"] .btn.locate-active { background: #111; color: #fff; }
-.line .tr { font-size: 0.6em; font-weight: 500; margin-top: 4px; opacity: 0.75; }
-.hint { position: absolute; inset: 0; display: grid; place-items: center; font-size: 15px; color: rgb(255 255 255 / 0.7); text-align: center; }
+.btn.locate-active { background: var(--hot); color: var(--hot-ink); opacity: 1; }
+.line .tr { font-size: 0.6em; font-weight: 500; margin-top: 4px; color: var(--ink-soft); }
+.hint { position: absolute; inset: 0; display: grid; place-items: center; padding: 0 16px; font-size: 15px; color: var(--ink-soft); text-align: center; }
 .hint:empty { display: none; }
 /* 没有时间轴的歌词：普通的能滚动的列表，不挪、不糊、不暗 */
 .lyrics.plain { overflow-y: auto; mask-image: none; scrollbar-width: thin; }
 .lyrics.plain .scroll { padding: 24px 0 64px; transform: none; transition: none; }
-.lyrics.plain .line { opacity: 0.9; transform: none; filter: none; font-size: clamp(16px, 2vw, 22px); font-weight: 600; }
+.lyrics.plain .line { opacity: 0.9; transform: none; filter: none; font-size: clamp(16px, 2vw, 22px); font-weight: 600; cursor: default; }
 
+/* 右下角的工具胶囊：实心的主题卡片底 + 细边（不用毛玻璃）。客户端里右下角压着外壳的悬浮操作栏，
+   宿主用 --deskmate-corner-inset 说那一块多大（64px），胶囊贴着它的左边排；别处是 0，就贴右边留 14px */
 .tools {
   position: fixed;
-  right: 62px;
+  right: max(14px, calc(var(--deskmate-corner-inset, 0px) - 2px));
   bottom: 14px;
   display: flex;
+  align-items: center;
   gap: 4px;
   padding: 4px;
   border-radius: 999px;
-  background: rgb(255 255 255 / 0.12);
-  backdrop-filter: blur(18px);
-  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.18), 0 4px 14px rgb(0 0 0 / 0.18);
+  background: var(--plate);
+  box-shadow: var(--edge), 0 4px 14px var(--shade);
   opacity: 0.25;
   transform: scale(0.95);
-  transition: opacity var(--dur-2, 200ms) var(--ease-out-soft, cubic-bezier(0.22, 1, 0.36, 1)), transform var(--dur-2, 200ms) var(--ease-out-soft, cubic-bezier(0.22, 1, 0.36, 1));
+  transition: opacity var(--m-swap) var(--m-ease), transform var(--m-swap) var(--m-ease);
 }
 .tools:hover,
 .tools:focus-within,
@@ -112,18 +113,3 @@ body {
   .meta { margin: 0; }
   .bar, .times, .controls { display: none; }
 }
-
-/* 浅色主题（菜单页跟随 Deskmate 浅色主题） */
-:root[data-scheme="light"] body { --on: #111; --off: rgb(0 0 0 / 0.35); background: #f4f4f6; color: #111; }
-:root[data-scheme="light"] .bg::after { background: rgb(255 255 255 / 0.62); }
-:root[data-scheme="light"] .line:not(.now) .w { color: #111; }
-:root[data-scheme="light"] .line .main { --off: rgb(0 0 0 / 0.38); }
-:root[data-scheme="light"] .sub,
-:root[data-scheme="light"] .times,
-:root[data-scheme="light"] .hint { color: rgb(0 0 0 / 0.62); }
-:root[data-scheme="light"] .bar { background: rgb(0 0 0 / 0.14); }
-:root[data-scheme="light"] .fill { background: rgb(0 0 0 / 0.72); }
-:root[data-scheme="light"] .btn:hover { background: rgb(0 0 0 / 0.08); }
-:root[data-scheme="light"] .btn:focus-visible { outline-color: rgb(0 0 0 / 0.6); }
-:root[data-scheme="light"] .art { background: rgb(0 0 0 / 0.06); color: rgb(0 0 0 / 0.35); }
-:root[data-scheme="light"] .tools { background: rgb(255 255 255 / 0.6); box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.08); }

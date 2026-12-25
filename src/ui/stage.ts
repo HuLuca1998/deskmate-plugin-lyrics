@@ -70,9 +70,11 @@ const trBtn = iconButton("translate", t().toggleTr, () => {
   const hidden = document.body.dataset.hideTr === "1";
   if (hidden) delete document.body.dataset.hideTr;
   else document.body.dataset.hideTr = "1";
-  trBtn.classList.toggle("tr-off", !hidden);
+  // 开着还是关着写在 aria-pressed 上（样式也认它）
+  trBtn.setAttribute("aria-pressed", String(hidden));
   view?.recenter();
 });
+trBtn.setAttribute("aria-pressed", "true");
 const offsetText = el("span", "offset");
 
 const pillNav = el("div", "pill");

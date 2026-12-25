@@ -1,7 +1,7 @@
 import { clock, creditCount, lineIndexAt, secondLine, wordsPending } from "../plugin/timeline.js";
-import { el, icon, iconButton, LinePainter, lineEl, showFatal, texts } from "./dom.js";
+import { el, icon, iconButton, LinePainter, lineEl, setImage, showFatal, texts } from "./dom.js";
 import { frameLoop, nextWake } from "./loop.js";
-import { css, paletteOf } from "./palette.js";
+import { applyPalette, inkOf, paletteOf } from "./palette.js";
 import { createProgressSync } from "./player-view.js";
 import { Session } from "./session.js";
 // 桌面卡片（参考图二）：封面颜色的渐变卡片，上面小封面和歌名，中间两行大字歌词，
@@ -50,18 +50,22 @@ let shown = { lyrics: null, index: -2 };
 let face = "";
 let painter;
 const syncProgress = createProgressSync(progressFill, s);
+// 每换一次封面记一个号：解码、取色都要等，等回来发现号变了（又换了一张、换了主题）就不动
+let artTurn = 0;
 async function swapArt(src) {
+    const turn = ++artTurn;
     if (src) {
         const img = new Image();
         img.src = src;
         await img.decode().catch(() => { });
-        if (s.np?.artwork !== src)
+        if (turn !== artTurn)
             return;
     }
-    art.src = src ?? "";
-    const [a, b] = await paletteOf(src);
-    card.style.setProperty("--c1", css(a));
-    card.style.setProperty("--c2", css(b));
+    setImage(art, src);
+    // 底色按现在主题的字色调（深色主题压暗、浅色主题提亮）；没封面就落回主题的卡片底色
+    const colors = await paletteOf(src, inkOf(s.ctx.theme()));
+    if (turn === artTurn)
+        applyPalette(card, colors);
 }
 function render() {
     const np = s.np;
@@ -146,5 +150,9 @@ const kick = frameLoop(() => {
     return nextWake(pos, all[i + 1]?.startMs, np.rate, raw);
 }, s.ctx.ui);
 s.onChange(render);
-s.ctx.onTheme(render);
+s.ctx.onTheme(() => {
+    render();
+    // 字的颜色跟着主题变了：底色照新的字色重调
+    void swapArt(lastArt);
+});
 render();
