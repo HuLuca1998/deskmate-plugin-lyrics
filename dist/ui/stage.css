@@ -35,7 +35,7 @@ html, body { background: transparent; }
   display: grid;
   grid-template-columns: 224px minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
-  gap: 28px;
+  gap: 20px;
   align-items: center;
   height: 100%;
   padding: 28px 24px 26px 28px;
@@ -87,7 +87,8 @@ html, body { background: transparent; }
   position: relative;
   height: 100%;
   overflow: clip;
-  padding-right: 16px;
+  /* 左边留 8px：每句的悬停底、焦点线往左多出来的那一截不被裁掉（栏间距相应收了 8px，歌词的位置没变） */
+  padding: 0 16px 0 8px;
   mask-image: linear-gradient(transparent, var(--ink) 14%, var(--ink) 86%, transparent);
 }
 /* 用 50vh 而不是百分比（百分比按宽度算），保证第一句和最后一句都能停在垂直正中 50% */
@@ -118,6 +119,9 @@ html, body { background: transparent; }
 .line.credit { font-size: 13px; font-weight: 500; opacity: 0.45; transform: none; filter: none; cursor: default; }
 /* 悬停的那句亮起来（写在几档明暗之后，同样的权重靠先后压过它们） */
 .line:not(.credit):hover { background: var(--wash); opacity: 0.95; filter: none; }
+/* 键盘走到的那句：和悬停一样亮起来，焦点线画在里面（外面没有余地） */
+.line:focus-visible { background: var(--wash); opacity: 1; filter: none; outline-offset: -2px; }
+.bar:focus-visible { outline-offset: 4px; }
 .line .tr { font-size: 0.62em; font-weight: 600; margin-top: 3px; color: var(--ink-soft); }
 body[data-hide-tr="1"] .line .tr { display: none; }
 

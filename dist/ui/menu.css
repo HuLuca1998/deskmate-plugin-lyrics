@@ -41,7 +41,7 @@ body { --c1: var(--paper); --c2: var(--paper); background: var(--paper); }
 
 /* 上下两头渐隐。遮罩只看不透明度，随便哪个不透明的颜色都行，用字色免得写死色值。
    clip 而不是 hidden：hidden 的盒子还能被「把焦点滚进视野」挪动，歌词是靠 transform 自己滚的 */
-.lyrics { position: relative; height: 100%; min-height: 0; overflow: clip; mask-image: linear-gradient(transparent, var(--ink) 14%, var(--ink) 86%, transparent); }
+.lyrics { position: relative; height: 100%; min-height: 0; overflow: clip; mask-image: linear-gradient(transparent, var(--ink) 14%, var(--ink) 86%, transparent); padding-left: 10px; margin-left: -10px; }
 .scroll { position: relative; display: flex; flex-direction: column; gap: 18px; padding: 50vh 0; transition: transform var(--m-move) var(--m-ease); will-change: transform; }
 /* 当前句原大、全亮；别的句缩小、变暗。过渡只动 opacity 和 transform。
    离得最远的那些另外糊一点（景深）：糊不做过渡——filter 过渡每帧都要重画整句；
@@ -68,6 +68,9 @@ body { --c1: var(--paper); --c2: var(--paper); background: var(--paper); }
 .line.credit { font-size: 14px; font-weight: 500; opacity: 0.45; transform: none; filter: none; }
 .line.far { opacity: 0.22; filter: none; }
 .line:not(.credit) { cursor: pointer; border-radius: 10px; }
+/* 键盘走到的那句：和悬停一样亮起来，外面一圈焦点线（左边那 10px 是给它留的，不然会被歌词区裁掉） */
+.line:focus-visible { opacity: 1; filter: none; outline-offset: 3px; }
+.bar:focus-visible { outline-offset: 4px; }
 .line:not(.credit):hover { opacity: 0.92; filter: none; }
 .lyrics[data-browsing="1"] .line:not(.credit) { opacity: 0.68; filter: none; transform: scale(0.95); }
 .lyrics[data-browsing="1"] .line.now { opacity: 1; transform: none; }

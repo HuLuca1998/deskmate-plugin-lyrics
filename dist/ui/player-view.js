@@ -1,4 +1,4 @@
-import { clock, creditCount, lineIndexAt, wordsPending } from "../plugin/timeline.js";
+import { clock, creditCount, lineByKey, lineIndexAt, seekByKey, wordsPending } from "../plugin/timeline.js";
 import { icon, LinePainter, lineEl, setImage, texts } from "./dom.js";
 import { frameLoop, nextWake } from "./loop.js";
 import { applyPalette, inkOf, paletteOf } from "./palette.js";
@@ -33,8 +33,22 @@ export function createProgressSync(fill, s) {
         }
     };
 }
-/** 绑定进度条点击跳转 */
-export function bindSeekBar(bar, s) {
+/** 进度条：点哪儿跳到哪儿；键盘能走到（role=slider），左右键前后 5 秒，见 timeline.ts seekByKey */
+export function bindSeekBar(bar, s, label) {
+    bar.tabIndex = 0;
+    bar.setAttribute("role", "slider");
+    bar.setAttribute("aria-label", label);
+    bar.setAttribute("aria-valuemin", "0");
+    bar.addEventListener("keydown", (e) => {
+        const np = s.np;
+        if (!np || e.altKey || e.ctrlKey || e.metaKey)
+            return;
+        const to = seekByKey(e.key, s.ctx.media.positionAt(np), np.durationMs);
+        if (to === undefined)
+            return;
+        e.preventDefault();
+        void s.act(() => s.ctx.media.seek(to));
+    });
     bar.addEventListener("click", (e) => {
         const d = s.np?.durationMs;
         if (!d)
@@ -50,7 +64,7 @@ export function mountPlayerView(opts) {
     const { session: s, art, bgArt, surface, title, sub, fill, elapsed, total, playBtn, lyricsBox, scroll, hint, note, locateBtn } = opts;
     const t = () => texts(s.ctx.theme()?.locale ?? navigator.language);
     const syncProgress = createProgressSync(fill, s);
-    bindSeekBar(opts.bar, s);
+    bindSeekBar(opts.bar, s, t().seekBar);
     let shownLyrics = null;
     let lineEls = [];
     let painter;
@@ -61,6 +75,60 @@ export function mountPlayerView(opts) {
     let browseY = 0;
     let baseY = 0;
     let snapTimer;
+    // 开头有几行不是歌词（抬头、署名）；换歌词时算一次
+    let credits = 0;
+    // 歌词列表在 Tab 顺序里只占一站（漫游 tabindex）：平时是正在唱的那句，用上下键挪过以后是挪到的那句
+    let tabStop = -1;
+    function setTabStop(k) {
+        if (k === tabStop || !lineEls[k])
+            return;
+        const old = lineEls[tabStop];
+        if (old)
+            old.tabIndex = -1;
+        lineEls[k].tabIndex = 0;
+        tabStop = k;
+    }
+    // 第 k 句摆到歌词区正中时，整列要往上挪多少
+    function yOf(k) {
+        const target = lineEls[k];
+        return target ? Math.max(0, target.offsetTop + target.offsetHeight / 2 - lyricsBox.clientHeight * 0.5) : 0;
+    }
+    // 翻到第 k 句（键盘上下键、Tab 走到一句不在眼前的）：和滚轮翻看一样进「翻看」态，停手 3.5 秒回到正在唱的
+    function browseTo(k) {
+        browseY = yOf(k) - baseY;
+        setBrowsing(Math.abs(browseY) > 6);
+        place(baseY + browseY, false);
+        clearTimeout(snapTimer);
+        snapTimer = setTimeout(() => snapToLive(false), BROWSE_MS);
+    }
+    function seekToLine(k) {
+        const line = s.lyrics?.lines[k];
+        if (!line)
+            return;
+        void s.act(() => s.ctx.media.seek(Math.max(0, line.startMs - s.settings.offsetMs - s.extraMs)));
+        snapToLive(false);
+    }
+    function onLineKey(e, k) {
+        if (e.altKey || e.ctrlKey || e.metaKey)
+            return;
+        if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            seekToLine(k);
+            return;
+        }
+        if (e.key === "Escape") {
+            snapToLive(false);
+            return;
+        }
+        const to = lineByKey(e.key, k, credits, lineEls.length);
+        if (to === undefined)
+            return;
+        e.preventDefault();
+        setTabStop(to);
+        // 自己管滚动（整列是靠 transform 挪的），不让浏览器为了把焦点露出来去动别的盒子
+        lineEls[to]?.focus({ preventScroll: true });
+        browseTo(to);
+    }
     function setBrowsing(on) {
         for (const target of opts.browsingTargets) {
             if (on)
@@ -82,14 +150,12 @@ export function mountPlayerView(opts) {
         }
         opts.onPlace?.(y);
     }
+    // 还在署名行里时，对准第一句真歌词
+    const focusOf = (i) => (i < credits ? (credits < lineEls.length ? credits : 0) : i);
     function center(i) {
-        const lines = s.lyrics?.lines ?? [];
-        const credits = synced ? creditCount(lines) : 0;
-        const focus = i < credits ? (credits < lineEls.length ? credits : 0) : i;
-        const target = lineEls[focus] ?? lineEls[0];
-        if (!target || !synced)
+        if (!synced || !lineEls.length)
             return;
-        baseY = Math.max(0, target.offsetTop + target.offsetHeight / 2 - lyricsBox.clientHeight * 0.5);
+        baseY = yOf(lineEls[focusOf(i)] ? focusOf(i) : 0);
         place(baseY + browseY, jump);
         jump = false;
     }
@@ -114,6 +180,10 @@ export function mountPlayerView(opts) {
                 continue;
             const d = Math.abs(k - to);
             e.classList.toggle("now", k === to);
+            if (k === to)
+                e.setAttribute("aria-current", "true");
+            else
+                e.removeAttribute("aria-current");
             e.classList.toggle("past", k < to);
             e.classList.toggle("soon", k === to + 1);
             e.classList.toggle("near", k === to - 1);
@@ -180,16 +250,21 @@ export function mountPlayerView(opts) {
             lastSecond = sec;
             elapsed.textContent = clock(raw);
             total.textContent = d ? clock(d) : "";
+            // 进度条是个 slider：读屏要的现在值、最大值也跟着走
+            opts.bar.setAttribute("aria-valuemax", String(Math.round(d / 1000)));
+            opts.bar.setAttribute("aria-valuenow", String(sec));
+            opts.bar.setAttribute("aria-valuetext", d ? `${clock(raw)} / ${clock(d)}` : clock(raw));
         }
         const pos = s.position();
         if (synced && s.lyrics) {
             const i = lineIndexAt(s.lyrics.lines, pos);
             if (i !== current) {
                 painter?.reset();
-                const credits = creditCount(s.lyrics.lines);
-                const focus = i < credits ? (credits < lineEls.length ? credits : 0) : i;
-                mark(current, i < credits ? focus - 1 : i);
+                mark(current, i < credits ? focusOf(i) - 1 : i);
                 current = i;
+                // Tab 走进歌词时停在正在唱的那句；主人正用键盘在列表里翻的时候不挪他的落点
+                if (!scroll.contains(document.activeElement))
+                    setTabStop(focusOf(i));
                 const line = s.lyrics.lines[i];
                 const box = lineEls[i];
                 painter = line && box && !box.classList.contains("credit") ? new LinePainter(box, line) : undefined;
@@ -231,15 +306,26 @@ export function mountPlayerView(opts) {
             lyricsBox.classList.toggle("plain", !synced);
             opts.onLyricsChange?.(synced);
             const lines = s.lyrics?.lines ?? [];
-            const credits = synced ? creditCount(lines) : 0;
+            // 抬头和署名行（歌名 - 歌手、词：某某）：把正在放的这首传进去认 QQ 的抬头
+            credits = synced ? creditCount(lines, s.np ?? undefined) : 0;
+            tabStop = -1;
             lineEls = lines.map((line, k) => {
                 const credit = k < credits;
                 const node = lineEl(line, credit ? "line credit" : "line");
                 if (synced && !credit) {
+                    // 每句是个能点、能用键盘走到的按钮：点或回车从这一句播放
                     node.title = t().seekLine;
-                    node.addEventListener("click", () => {
-                        void s.act(() => s.ctx.media.seek(Math.max(0, line.startMs - s.settings.offsetMs - s.extraMs)));
-                        snapToLive(false);
+                    node.setAttribute("role", "button");
+                    node.tabIndex = -1;
+                    node.addEventListener("click", () => seekToLine(k));
+                    node.addEventListener("keydown", (e) => onLineKey(e, k));
+                    node.addEventListener("focus", () => {
+                        setTabStop(k);
+                        // Tab 走到的那句不在眼前（之前用键盘翻到别处、已经归位了）：翻过去让它露出来
+                        const box = lyricsBox.getBoundingClientRect();
+                        const r = node.getBoundingClientRect();
+                        if (r.bottom < box.top || r.top > box.bottom)
+                            browseTo(k);
                     });
                 }
                 return node;
@@ -247,6 +333,15 @@ export function mountPlayerView(opts) {
             scroll.replaceChildren(...lineEls);
             scroll.style.transform = "";
             lyricsBox.scrollTop = 0;
+            // 带时间轴的：整列算一组，Tab 只停一句；不带时间轴的是一张能滚的列表，让它自己能拿到焦点、用方向键滚
+            scroll.setAttribute("role", "group");
+            scroll.setAttribute("aria-label", synced ? t().lyricsList : t().lyricsPlain);
+            if (synced || !lineEls.length)
+                lyricsBox.removeAttribute("tabindex");
+            else
+                lyricsBox.tabIndex = 0;
+            if (synced)
+                setTabStop(focusOf(0));
             clearTimeout(snapTimer);
             browseY = 0;
             setBrowsing(false);

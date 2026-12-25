@@ -126,3 +126,40 @@ export function clock(ms: number): string {
   const s = Math.max(0, Math.floor(ms / 1000));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
+
+// ---- 键盘 ----
+
+// 进度条上按一下键跳多远（毫秒）：左右键 5 秒，翻页键 30 秒
+const SEEK_STEP_MS = 5000;
+const SEEK_PAGE_MS = 30_000;
+
+// 进度条（role=slider）上的键：左右 / 上下键挪 5 秒，PageUp / PageDown 挪 30 秒，Home 回到开头。
+// 回要跳到的位置（夹在 0 和总长之间）；不认的键、不知道总长时回 undefined（不拦这个键）。
+// End 不认：跳到结尾等于切歌，不该是进度条上手一滑就发生的事。
+export function seekByKey(key: string, positionMs: number, durationMs: number | undefined): number | undefined {
+  if (!durationMs || durationMs <= 0 || !Number.isFinite(positionMs)) return undefined;
+  const moves: Record<string, number> = {
+    ArrowRight: SEEK_STEP_MS, ArrowUp: SEEK_STEP_MS, ArrowLeft: -SEEK_STEP_MS, ArrowDown: -SEEK_STEP_MS,
+    PageUp: SEEK_PAGE_MS, PageDown: -SEEK_PAGE_MS,
+  };
+  if (key === "Home") return 0;
+  const delta = moves[key];
+  if (delta === undefined) return undefined;
+  return Math.max(0, Math.min(durationMs, positionMs + delta));
+}
+
+// 歌词列表里按上下键、Home、End 走到第几句：署名行（前 credits 行）不停，头尾不绕回去。
+// 不认的键、没有可停的句子时回 undefined。
+export function lineByKey(key: string, index: number, credits: number, count: number): number | undefined {
+  const first = Math.min(credits, count);
+  const last = count - 1;
+  if (last < first) return undefined;
+  const at = Math.max(first, Math.min(last, index));
+  switch (key) {
+    case "ArrowDown": return Math.min(last, at + 1);
+    case "ArrowUp": return Math.max(first, at - 1);
+    case "Home": return first;
+    case "End": return last;
+    default: return undefined;
+  }
+}

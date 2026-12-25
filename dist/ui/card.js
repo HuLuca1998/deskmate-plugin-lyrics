@@ -94,7 +94,7 @@ function render() {
 // 换句时重画两行，新的一句淡入、略微上移（只动 opacity 和 transform）
 function showLine(i) {
     const all = s.lyrics?.synced ? s.lyrics.lines : [];
-    const credits = creditCount(all);
+    const credits = creditCount(all, s.np ?? undefined);
     // 还在署名行里：当没开始唱，第一行放歌名
     const line = i < credits ? undefined : all[i];
     let box;

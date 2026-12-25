@@ -132,6 +132,9 @@ const TEXT = {
         locate: "回到当前实时歌词",
         toggleTr: "显示或隐藏译文",
         seekLine: "点这句跳转播放",
+        seekBar: "播放进度（左右键前后 5 秒）",
+        lyricsList: "歌词：上下键选一句，回车从那一句播放，Esc 回到正在唱的",
+        lyricsPlain: "歌词（这首没有时间轴）",
     },
     en: {
         idle: "Nothing is playing",
@@ -156,6 +159,9 @@ const TEXT = {
         locate: "Jump back to live lyric",
         toggleTr: "Toggle translation",
         seekLine: "Click to jump here",
+        seekBar: "Playback position (arrow keys move 5 seconds)",
+        lyricsList: "Lyrics: up and down arrows pick a line, Enter plays from it, Esc returns to the current line",
+        lyricsPlain: "Lyrics (no timing for this song)",
     },
 };
 export function texts(locale) {
