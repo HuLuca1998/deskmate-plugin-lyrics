@@ -29,6 +29,12 @@ interface Store {
   write(key: string, value: unknown): Promise<void>;
 }
 
+// 页面这边的 data / cache 另有变动通知（别的页面、命令写了都会来）；key 是变了的那一项，整份换了时是 null。
+// 老一点的宿主没有，用之前先看在不在。
+interface PageStore extends Store {
+  onChange?(fn: (key: string | null) => void): Unsubscribe;
+}
+
 // 命令拿到的 ctx：每条命令一份，进程随时可能换新的，要留下来的只能写 data / cache。
 export interface CommandContext {
   id: string;
@@ -73,8 +79,9 @@ export interface PageContext {
     set(key: string, value: Values[string]): Promise<Values>;
     onChange(fn: (values: Values) => void): Unsubscribe;
   };
-  data: Store;
-  cache: Store;
+  data: PageStore;
+  // onCleared：主人在设置里点了「清理缓存」
+  cache: PageStore & { onCleared?(fn: () => void): Unsubscribe };
   media: {
     now(): Promise<NowPlaying | null>;
     onChange(fn: (np: NowPlaying | null, available: boolean) => void): Unsubscribe;

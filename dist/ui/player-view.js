@@ -40,11 +40,14 @@ export function bindSeekBar(bar, s) {
         if (!d)
             return;
         const r = bar.getBoundingClientRect();
-        void s.ctx.media.seek(Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * d);
+        // 进度条还没排出宽度时除出来是 NaN，不拿去跳
+        if (!(r.width > 0))
+            return;
+        void s.act(() => s.ctx.media.seek(Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * d));
     });
 }
 export function mountPlayerView(opts) {
-    const { session: s, art, bgArt, surface, title, sub, fill, elapsed, total, playBtn, lyricsBox, scroll, hint, locateBtn } = opts;
+    const { session: s, art, bgArt, surface, title, sub, fill, elapsed, total, playBtn, lyricsBox, scroll, hint, note, locateBtn } = opts;
     const t = () => texts(s.ctx.theme()?.locale ?? navigator.language);
     const syncProgress = createProgressSync(fill, s);
     bindSeekBar(opts.bar, s);
@@ -209,6 +212,7 @@ export function mountPlayerView(opts) {
         playBtn.title = np?.playing ? t().pause : t().play;
         playBtn.setAttribute("aria-label", playBtn.title);
         hint.textContent = s.state === "ready" ? "" : t()[s.state];
+        note.textContent = s.notice ? t()[s.notice] : "";
         if (s.lyrics !== shownLyrics) {
             shownLyrics = s.lyrics;
             current = -2;
@@ -224,7 +228,7 @@ export function mountPlayerView(opts) {
                 if (synced && !credit) {
                     node.title = t().seekLine;
                     node.addEventListener("click", () => {
-                        void s.ctx.media.seek(Math.max(0, line.startMs - s.settings.offsetMs - s.extraMs));
+                        void s.act(() => s.ctx.media.seek(Math.max(0, line.startMs - s.settings.offsetMs - s.extraMs)));
                         snapToLive(false);
                     });
                 }

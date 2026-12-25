@@ -42,7 +42,9 @@ export function bindSeekBar(bar: HTMLElement, s: Session): void {
     const d = s.np?.durationMs;
     if (!d) return;
     const r = bar.getBoundingClientRect();
-    void s.ctx.media.seek(Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * d);
+    // 进度条还没排出宽度时除出来是 NaN，不拿去跳
+    if (!(r.width > 0)) return;
+    void s.act(() => s.ctx.media.seek(Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * d));
   });
 }
 
@@ -62,6 +64,8 @@ export interface PlayerViewOptions {
   lyricsBox: HTMLElement;
   scroll: HTMLElement;
   hint: HTMLElement;
+  // 歌词照常显示着的时候旁边那句小字（正在重新找、没找到别的、播放器没响应）
+  note: HTMLElement;
   locateBtn: HTMLButtonElement;
   browsingTargets: HTMLElement[];
   onPlace?: (y: number) => void;
@@ -75,7 +79,7 @@ export interface PlayerViewHandle {
 }
 
 export function mountPlayerView(opts: PlayerViewOptions): PlayerViewHandle {
-  const { session: s, art, bgArt, surface, title, sub, fill, elapsed, total, playBtn, lyricsBox, scroll, hint, locateBtn } = opts;
+  const { session: s, art, bgArt, surface, title, sub, fill, elapsed, total, playBtn, lyricsBox, scroll, hint, note, locateBtn } = opts;
   const t = () => texts(s.ctx.theme()?.locale ?? navigator.language);
   const syncProgress = createProgressSync(fill, s);
   bindSeekBar(opts.bar, s);
@@ -243,6 +247,7 @@ export function mountPlayerView(opts: PlayerViewOptions): PlayerViewHandle {
     playBtn.title = np?.playing ? t().pause : t().play;
     playBtn.setAttribute("aria-label", playBtn.title);
     hint.textContent = s.state === "ready" ? "" : t()[s.state];
+    note.textContent = s.notice ? t()[s.notice] : "";
     if (s.lyrics !== shownLyrics) {
       shownLyrics = s.lyrics;
       current = -2;
@@ -258,7 +263,7 @@ export function mountPlayerView(opts: PlayerViewOptions): PlayerViewHandle {
         if (synced && !credit) {
           node.title = t().seekLine;
           node.addEventListener("click", () => {
-            void s.ctx.media.seek(Math.max(0, line.startMs - s.settings.offsetMs - s.extraMs));
+            void s.act(() => s.ctx.media.seek(Math.max(0, line.startMs - s.settings.offsetMs - s.extraMs)));
             snapToLive(false);
           });
         }

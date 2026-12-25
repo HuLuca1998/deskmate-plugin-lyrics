@@ -1,4 +1,4 @@
-import { el, icon, iconButton, texts } from "./dom.ts";
+import { el, icon, iconButton, showFatal, texts } from "./dom.ts";
 import { mountPlayerView } from "./player-view.ts";
 import { Session } from "./session.ts";
 
@@ -6,7 +6,10 @@ import { Session } from "./session.ts";
 // 左紧凑封面播控 + 右景深逐字歌词与细滚轨 + 底右悬浮玻璃胶囊套件
 // （定位当前实时歌词、逐首偏移微调、刷新、译文开关）。
 
-const s = await Session.start();
+const s = await Session.start().catch((e: unknown) => {
+  showFatal();
+  throw e;
+});
 const t = () => texts(s.ctx.theme()?.locale ?? navigator.language);
 
 const bgArt = el("img", "bg-art");
@@ -22,8 +25,10 @@ artBox.append(icon("note"), art);
 
 const title = el("b", "title");
 const sub = el("span", "sub");
+const note = el("span", "note");
+note.setAttribute("role", "status");
 const meta = el("div", "meta");
-meta.append(title, sub);
+meta.append(title, sub, note);
 
 const fill = el("div", "fill");
 const bar = el("div", "bar");
@@ -33,12 +38,12 @@ const total = el("span");
 const times = el("div", "times");
 times.append(elapsed, total);
 
-const playBtn = iconButton("play", t().play, () => void s.ctx.media.control("toggle"), "btn big");
+const playBtn = iconButton("play", t().play, () => void s.act(() => s.ctx.media.control("toggle")), "btn big");
 const controls = el("div", "controls");
 controls.append(
-  iconButton("prev", t().prev, () => void s.ctx.media.control("previous")),
+  iconButton("prev", t().prev, () => void s.act(() => s.ctx.media.control("previous"))),
   playBtn,
-  iconButton("next", t().next, () => void s.ctx.media.control("next")),
+  iconButton("next", t().next, () => void s.act(() => s.ctx.media.control("next"))),
 );
 
 const side = el("section", "side");
@@ -71,7 +76,7 @@ const trBtn = iconButton("translate", t().toggleTr, () => {
 const offsetText = el("span", "offset");
 
 const pillNav = el("div", "pill");
-pillNav.append(locateBtn, iconButton("refresh", t().refresh, () => void s.track(true)), trBtn);
+pillNav.append(locateBtn, iconButton("refresh", t().refresh, () => void s.refresh()), trBtn);
 
 const pillOffset = el("div", "pill");
 pillOffset.append(
@@ -110,6 +115,7 @@ view = mountPlayerView({
   lyricsBox,
   scroll,
   hint,
+  note,
   locateBtn,
   browsingTargets: [document.body, lyricsBox, lyricsWrap],
   onPlace: updateRail,

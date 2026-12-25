@@ -105,8 +105,15 @@ const TEXT = {
         idle: "现在没有在放歌",
         loading: "正在找歌词……",
         missing: "没找到这首的歌词",
-        error: "歌词没查成（网络不通或歌词源没回应），点「重新找歌词」再试",
+        error: "歌词没查成（网络不通或歌词源没回应），过一会儿会自动再试，也可以点「重新找歌词」",
+        // 桌面小卡片上没有「重新找歌词」这个按钮，不提它
+        errorCard: "歌词没查成，过一会儿会自动再试",
         unavailable: "读不到正在播放：这台电脑要先装 media-control",
+        refreshing: "正在重新找歌词……",
+        kept: "没找到别的，接着用原来这份",
+        keptError: "这次没查成，接着用原来这份",
+        control: "播放器没响应这个操作",
+        fatal: "歌词页面没连上 Deskmate，关掉重开试试",
         prev: "上一首",
         next: "下一首",
         play: "播放",
@@ -123,8 +130,14 @@ const TEXT = {
         idle: "Nothing is playing",
         loading: "Looking for lyrics…",
         missing: "No lyrics found for this song",
-        error: "Couldn't reach the lyrics services. Use \"Find lyrics again\" to retry",
+        error: "Couldn't reach the lyrics services. Retrying shortly, or use \"Find lyrics again\"",
+        errorCard: "Couldn't reach the lyrics services. Retrying shortly",
         unavailable: "Can't read what's playing: install media-control first",
+        refreshing: "Looking for lyrics again…",
+        kept: "Nothing else found, keeping these lyrics",
+        keptError: "Couldn't reach the lyrics services, keeping these lyrics",
+        control: "The player didn't respond",
+        fatal: "Couldn't connect to Deskmate. Close this page and open it again",
         prev: "Previous",
         next: "Next",
         play: "Play",
@@ -140,4 +153,8 @@ const TEXT = {
 };
 export function texts(locale) {
     return locale && !locale.startsWith("zh") ? TEXT.en : TEXT.zh;
+}
+// 页面起不来（没连上 Deskmate）：别留一张白页，说一句。调用方照样把错抛出去，后面的脚本不再跑。
+export function showFatal() {
+    document.body.replaceChildren(el("div", "fatal", texts(navigator.language).fatal));
 }

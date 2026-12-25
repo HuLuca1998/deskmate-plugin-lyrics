@@ -1,11 +1,14 @@
-import { el, icon, iconButton, texts } from "./dom.ts";
+import { el, icon, iconButton, showFatal, texts } from "./dom.ts";
 import { mountPlayerView } from "./player-view.ts";
 import { Session } from "./session.ts";
 
 // 菜单页：左边封面、歌名、进度、播放控制，右边滚动歌词，当前句逐字填色，背景是封面糊开的颜色。
 // 面板窄了（< 560px）只留歌词和一行小抬头。没有时间轴的歌词是一张普通的能滚动的列表。
 
-const s = await Session.start();
+const s = await Session.start().catch((e: unknown) => {
+  showFatal();
+  throw e;
+});
 const t = () => texts(s.ctx.theme()?.locale ?? navigator.language);
 
 const bg = el("div", "bg");
@@ -30,15 +33,17 @@ const total = el("span");
 const times = el("div", "times");
 times.append(elapsed, total);
 
-const playBtn = iconButton("play", t().play, () => void s.ctx.media.control("toggle"), "btn big");
+const playBtn = iconButton("play", t().play, () => void s.act(() => s.ctx.media.control("toggle")), "btn big");
 const controls = el("div", "controls");
 controls.append(
-  iconButton("prev", t().prev, () => void s.ctx.media.control("previous")),
+  iconButton("prev", t().prev, () => void s.act(() => s.ctx.media.control("previous"))),
   playBtn,
-  iconButton("next", t().next, () => void s.ctx.media.control("next")),
+  iconButton("next", t().next, () => void s.act(() => s.ctx.media.control("next"))),
 );
+const note = el("span", "note");
+note.setAttribute("role", "status");
 const meta = el("div", "meta");
-meta.append(title, sub);
+meta.append(title, sub, note);
 const side = el("section", "side");
 side.append(artBox, meta, bar, times, controls);
 
@@ -52,7 +57,7 @@ const locateBtn = iconButton("locate", t().locate, () => view?.snapToLive(false)
 const tools = el("div", "tools");
 tools.append(
   locateBtn,
-  iconButton("refresh", t().refresh, () => void s.track(true)),
+  iconButton("refresh", t().refresh, () => void s.refresh()),
 );
 
 const layout = el("main", "layout");
@@ -74,6 +79,7 @@ view = mountPlayerView({
   lyricsBox,
   scroll,
   hint,
+  note,
   locateBtn,
   browsingTargets: [lyricsBox],
 });

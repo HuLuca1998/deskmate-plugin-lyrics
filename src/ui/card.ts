@@ -1,6 +1,6 @@
 import type { LyricLine } from "../model.ts";
 import { clock, creditCount, lineIndexAt, secondLine } from "../plugin/timeline.ts";
-import { el, icon, iconButton, LinePainter, lineEl, texts } from "./dom.ts";
+import { el, icon, iconButton, LinePainter, lineEl, showFatal, texts } from "./dom.ts";
 import { frameLoop, nextWake } from "./loop.ts";
 import { css, paletteOf } from "./palette.ts";
 import { createProgressSync } from "./player-view.ts";
@@ -9,7 +9,10 @@ import { Session } from "./session.ts";
 // 桌面卡片（参考图二）：封面颜色的渐变卡片，上面小封面和歌名，中间两行大字歌词，
 // 鼠标移上去才浮出播放控制和这首歌的偏移（− / +）。窗口本身透明无框，由 Deskmate 开（ctx.desktop）。
 
-const s = await Session.start();
+const s = await Session.start().catch((e: unknown) => {
+  showFatal();
+  throw e;
+});
 const t = () => texts(s.ctx.theme()?.locale ?? navigator.language);
 
 const art = el("img", "art");
@@ -18,8 +21,13 @@ art.decoding = "async";
 const title = el("b", "title");
 const artist = el("span", "artist");
 const time = el("span", "time");
+// 时间后面跟一句小字：正在重新找、播放器没响应这类，不占歌词的位置
+const note = el("span", "note");
+note.setAttribute("role", "status");
+const status = el("span", "status");
+status.append(time, note);
 const text = el("div", "text");
-text.append(title, artist, time);
+text.append(title, artist, status);
 const head = el("header", "head");
 head.append(art, text);
 
@@ -28,12 +36,12 @@ const next = el("div", "next");
 const lines = el("section", "lines");
 lines.append(now, next);
 
-const playBtn = iconButton("play", t().play, () => void s.ctx.media.control("toggle"));
+const playBtn = iconButton("play", t().play, () => void s.act(() => s.ctx.media.control("toggle")));
 const play = el("div", "pill");
 play.append(
-  iconButton("prev", t().prev, () => void s.ctx.media.control("previous")),
+  iconButton("prev", t().prev, () => void s.act(() => s.ctx.media.control("previous"))),
   playBtn,
-  iconButton("next", t().next, () => void s.ctx.media.control("next")),
+  iconButton("next", t().next, () => void s.act(() => s.ctx.media.control("next"))),
 );
 const offsetText = el("span", "offset");
 const offset = el("div", "pill");
@@ -86,6 +94,7 @@ function render(): void {
   playBtn.setAttribute("aria-label", playBtn.title);
   const sec = s.extraMs / 1000;
   offsetText.textContent = `${sec > 0 ? "+" : ""}${sec.toFixed(1)}s`;
+  note.textContent = s.notice ? t()[s.notice] : "";
   shown = { lyrics: null, index: -2 };
   syncProgress();
   kick();
@@ -103,7 +112,8 @@ function showLine(i: number): void {
     painter = new LinePainter(box, line);
   } else {
     painter = undefined;
-    const msg = s.state === "ready" ? (s.np?.title ?? "") : t()[s.state];
+    // 卡片上没有「重新找歌词」按钮，没查成时用不提按钮的那句
+    const msg = s.state === "ready" ? (s.np?.title ?? "") : s.state === "error" ? t().errorCard : t()[s.state];
     // 提示（没找到歌词、没在放）用小一号的字，不和歌词抢（Fable 5.2 第二轮审查第 11 条）
     box = el("div", s.state === "ready" ? "main-line" : "main-line msg", msg);
   }

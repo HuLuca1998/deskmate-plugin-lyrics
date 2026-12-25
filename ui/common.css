@@ -41,6 +41,22 @@ body {
   background-clip: text;
   color: transparent;
 }
+/* 歌词照常显示着时旁边那句小字（正在重新找、没找到别的、播放器没响应）：空着不占位置 */
+.note { font-size: 11.5px; opacity: 0.88; }
+.note:empty { display: none; }
+/* 页面起不来时的那一句（dom.ts showFatal） */
+.fatal {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  text-align: center;
+  font-size: 14px;
+  /* 这时候多半没连上宿主、主题变量没到：自己带底色，别成了白底白字 */
+  background: var(--background, #0a0a0a);
+  color: var(--foreground, #fafafa);
+}
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; }
 }

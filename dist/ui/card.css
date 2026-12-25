@@ -36,6 +36,10 @@ html, body { background: transparent; }
 .artist, .time { font-size: 11px; color: rgb(255 255 255 / 0.72); }
 .artist { max-width: 260px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .time { font-variant-numeric: tabular-nums; opacity: 0.9; }
+/* 时间和它后面那句小字排一行 */
+.status { display: inline-flex; align-items: baseline; gap: 6px; max-width: 100%; white-space: nowrap; }
+.status .note { overflow: hidden; text-overflow: ellipsis; }
+.status .note::before { content: "·"; margin-right: 6px; }
 .lines {
   flex: 1;
   display: flex;
