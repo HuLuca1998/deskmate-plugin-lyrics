@@ -1,4 +1,4 @@
-import { clock, creditCount, lineIndexAt } from "../plugin/timeline.ts";
+import { clock, creditCount, lineIndexAt, wordsPending } from "../plugin/timeline.ts";
 import { icon, LinePainter, lineEl, texts } from "./dom.ts";
 import { frameLoop, nextWake } from "./loop.ts";
 import { css, FALLBACK, paletteOf } from "./palette.ts";
@@ -209,8 +209,8 @@ export function mountPlayerView(opts: PlayerViewOptions): PlayerViewHandle {
       elapsed.textContent = clock(raw);
       total.textContent = d ? clock(d) : "";
     }
+    const pos = s.position();
     if (synced && s.lyrics) {
-      const pos = s.position();
       const i = lineIndexAt(s.lyrics.lines, pos);
       if (i !== current) {
         painter?.reset();
@@ -227,9 +227,10 @@ export function mountPlayerView(opts: PlayerViewOptions): PlayerViewHandle {
     }
     if (!np.playing) return false;
     if (d && raw >= d) return false;
-    if (painter && current >= 0 && s.lyrics?.lines[current]?.words?.length) return true;
+    // 当前句的字还没唱完才逐帧；唱完了（间奏、尾奏）就等下一句开始、下一整秒，不空转
     const lines = synced ? (s.lyrics?.lines ?? []) : [];
-    return nextWake(s.position(), lines[current + 1]?.startMs, np.rate);
+    if (painter && current >= 0 && wordsPending(lines[current], pos)) return true;
+    return nextWake(pos, lines[current + 1]?.startMs, np.rate, raw);
   }, s.ctx.ui);
 
   function render(): void {

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { LyricLine } from "../model.ts";
-import { clock, creditCount, lineIndexAt, previousLine, secondLine, wordProgress } from "./timeline.ts";
+import { clock, creditCount, lineIndexAt, previousLine, secondLine, wordProgress, wordsPending } from "./timeline.ts";
 
 const lines: LyricLine[] = [
   { startMs: 1000, endMs: 3000, text: "第一句", translation: "first" },
@@ -82,4 +82,16 @@ test("署名行：对唱标签和歌词里的对话不是署名", () => {
   assert.equal(creditCount([mk("他说：你好吗"), mk("我说：还好"), mk("然后")]), 0, "头两句是对话：以前被当署名，变小变灰");
   assert.equal(creditCount([mk("男：第一句"), mk("女：第二句")]), 0);
   assert.equal(creditCount([mk("词：甲"), mk("妈妈问：你去哪儿"), mk("第二句")]), 1, "署名之后的对话是第一句歌词");
+});
+
+test("逐帧只在这一句的字还没唱完时：唱过最后一个字（间奏、尾奏）就不用再逐帧", () => {
+  const sung = { words: [{ text: "故", startMs: 1000, endMs: 1500 }, { text: "事", startMs: 1500, endMs: 2200 }] };
+  assert.equal(wordsPending(sung, 900), true, "还没开始唱也要逐帧（马上就到）");
+  assert.equal(wordsPending(sung, 1800), true);
+  assert.equal(wordsPending(sung, 2199), true);
+  assert.equal(wordsPending(sung, 2200), false, "最后一个字唱完");
+  assert.equal(wordsPending(sung, 60_000), false, "间奏里");
+  assert.equal(wordsPending({}, 100), false, "没有逐字的句子");
+  assert.equal(wordsPending({ words: [] }, 100), false);
+  assert.equal(wordsPending(undefined, 100), false);
 });

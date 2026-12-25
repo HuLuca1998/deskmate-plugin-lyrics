@@ -28,6 +28,12 @@ export function wordProgress(word, posMs) {
         return 1;
     return (posMs - word.startMs) / (word.endMs - word.startMs);
 }
+// 这一句的逐字还有没唱完的：有才值得逐帧画。唱过最后一个字以后（间奏、尾奏时「当前句」一直是上一句）
+// 每帧进去什么也不改，不该再占着屏幕刷新率空转。
+export function wordsPending(line, posMs) {
+    const last = line?.words?.at(-1);
+    return last !== undefined && posMs < last.endMs;
+}
 // 一句下面那一行放什么：要译文且有译文就放译文，否则放下一句（跳过空行）。
 export function secondLine(lines, index, prefer) {
     const line = lines[index];

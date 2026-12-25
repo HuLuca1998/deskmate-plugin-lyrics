@@ -1,5 +1,5 @@
 import type { LyricLine } from "../model.ts";
-import { clock, creditCount, lineIndexAt, secondLine } from "../plugin/timeline.ts";
+import { clock, creditCount, lineIndexAt, secondLine, wordsPending } from "../plugin/timeline.ts";
 import { el, icon, iconButton, LinePainter, lineEl, showFatal, texts } from "./dom.ts";
 import { frameLoop, nextWake } from "./loop.ts";
 import { css, paletteOf } from "./palette.ts";
@@ -64,6 +64,8 @@ document.body.append(card);
 
 let lastArt: string | undefined;
 let shown: { lyrics: unknown; index: number } = { lyrics: null, index: -2 };
+// 两行歌词除了「哪份歌词、第几句」还看这几样；它们变了才重画那两行
+let face = "";
 let painter: LinePainter | undefined;
 const syncProgress = createProgressSync(progressFill, s);
 
@@ -95,7 +97,12 @@ function render(): void {
   const sec = s.extraMs / 1000;
   offsetText.textContent = `${sec > 0 ? "+" : ""}${sec.toFixed(1)}s`;
   note.textContent = s.notice ? t()[s.notice] : "";
-  shown = { lyrics: null, index: -2 };
+  // 暂停、拖进度、调偏移都会走到这里：两行歌词没变就不重画，不然换句的淡入动画每次都重播一遍
+  const nextFace = [s.state, np?.title ?? "", s.settings.second, s.ctx.theme()?.locale ?? ""].join("\n");
+  if (nextFace !== face) {
+    face = nextFace;
+    shown = { lyrics: null, index: -2 };
+  }
   syncProgress();
   kick();
 }
@@ -151,8 +158,9 @@ const kick = frameLoop(() => {
   if (!np?.playing) return false;
   // 播到头了（位置被总长封顶）而播放器还报着在放：不再醒，等它换歌或停（Fable 5.2 最后复查）
   if (np.durationMs && raw >= np.durationMs) return false;
-  if (painter && all[i]?.words?.length) return true;
-  return nextWake(pos, all[i + 1]?.startMs, np.rate);
+  // 这一句的字还没唱完才逐帧；唱完了（间奏、尾奏）不空转
+  if (painter && wordsPending(all[i], pos)) return true;
+  return nextWake(pos, all[i + 1]?.startMs, np.rate, raw);
 }, s.ctx.ui);
 
 s.onChange(render);

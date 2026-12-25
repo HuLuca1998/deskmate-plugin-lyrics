@@ -1,4 +1,4 @@
-import { clock, creditCount, lineIndexAt } from "../plugin/timeline.js";
+import { clock, creditCount, lineIndexAt, wordsPending } from "../plugin/timeline.js";
 import { icon, LinePainter, lineEl, texts } from "./dom.js";
 import { frameLoop, nextWake } from "./loop.js";
 import { css, FALLBACK, paletteOf } from "./palette.js";
@@ -172,8 +172,8 @@ export function mountPlayerView(opts) {
             elapsed.textContent = clock(raw);
             total.textContent = d ? clock(d) : "";
         }
+        const pos = s.position();
         if (synced && s.lyrics) {
-            const pos = s.position();
             const i = lineIndexAt(s.lyrics.lines, pos);
             if (i !== current) {
                 painter?.reset();
@@ -192,10 +192,11 @@ export function mountPlayerView(opts) {
             return false;
         if (d && raw >= d)
             return false;
-        if (painter && current >= 0 && s.lyrics?.lines[current]?.words?.length)
-            return true;
+        // 当前句的字还没唱完才逐帧；唱完了（间奏、尾奏）就等下一句开始、下一整秒，不空转
         const lines = synced ? (s.lyrics?.lines ?? []) : [];
-        return nextWake(s.position(), lines[current + 1]?.startMs, np.rate);
+        if (painter && current >= 0 && wordsPending(lines[current], pos))
+            return true;
+        return nextWake(pos, lines[current + 1]?.startMs, np.rate, raw);
     }, s.ctx.ui);
     function render() {
         const np = s.np;
